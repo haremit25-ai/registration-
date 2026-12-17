@@ -12,6 +12,7 @@ import type {
   AttendanceStatus,
   CertificateConfig,
   CertificateCustomBackground,
+  CertificateCustomTextItem,
   CertificateFontKey,
   CertificateLayerPlacement,
   CertificateSignature,
@@ -282,6 +283,26 @@ export function sanitizeCertificateConfig(raw: unknown): CertificateConfig {
       if (parsed) cleanLayers[k] = parsed;
     }
     out.layers = cleanLayers;
+  }
+
+  if (Array.isArray(rec.customTexts)) {
+    const texts: CertificateCustomTextItem[] = [];
+    for (let i = 0; i < rec.customTexts.length && texts.length < 12; i += 1) {
+      const item = rec.customTexts[i];
+      if (!item || typeof item !== 'object') continue;
+      const tObj = item as Record<string, unknown>;
+      const style = sanitizeTextLayer(tObj) || {};
+      const textVal = typeof tObj.text === 'string' ? tObj.text.slice(0, 2500) : '';
+      texts.push({
+        ...style,
+        id:
+          typeof tObj.id === 'string' && tObj.id.trim()
+            ? tObj.id.trim().slice(0, 64)
+            : `ctext-${i + 1}`,
+        text: textVal,
+      });
+    }
+    out.customTexts = texts;
   }
 
   return out;

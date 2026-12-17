@@ -14,6 +14,7 @@ import {
   Layers,
   LayoutTemplate,
   Loader2,
+  Minus,
   Move,
   Palette,
   PenTool,
@@ -49,6 +50,7 @@ import type {
   CertificateBackgroundMode,
   CertificateConfig,
   CertificateCustomBackground,
+  CertificateCustomTextItem,
   CertificateFontKey,
   CertificateLayerKey,
   CertificateLayerPlacement,
@@ -97,11 +99,159 @@ const ALL_LAYER_KEYS: CertificateLayerKey[] = [
 ];
 
 interface DragState {
-  layer: CertificateLayerKey;
+  layer: string;
   startClientX: number;
   startClientY: number;
   origX: number;
   origY: number;
+}
+
+interface TextStyleBarValue {
+  font: CertificateFontKey;
+  sizePx: number;
+  color: string;
+  bold: boolean;
+  italic: boolean;
+  align: 'center' | 'right' | 'left';
+  lineHeight: number;
+}
+
+function InlineTextStyleStrip({
+  lang,
+  styleValue,
+  onChange,
+}: {
+  lang: Lang;
+  styleValue: TextStyleBarValue;
+  onChange: (patch: Partial<CertificateTextBlockStyle>) => void;
+}) {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-2.5 space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          value={styleValue.font}
+          onChange={(e) => onChange({ font: e.target.value as CertificateFontKey })}
+          className="flex-1 min-w-[150px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold"
+        >
+          {CERTIFICATE_FONT_OPTIONS.map((f) => (
+            <option key={f.key} value={f.key}>
+              {lang === 'ku' ? f.labelKu : f.labelEn}
+            </option>
+          ))}
+        </select>
+
+        {/* Quick Font Size Stepper */}
+        <div className="inline-flex items-center rounded-lg border border-slate-300 bg-white overflow-hidden">
+          <button
+            type="button"
+            onClick={() => onChange({ sizePx: Math.max(10, styleValue.sizePx - 1) })}
+            className="px-2 py-1.5 text-slate-700 hover:bg-slate-100 cursor-pointer"
+            title={lang === 'ku' ? 'بچووککردنەوە' : 'Decrease size'}
+          >
+            <Minus className="h-3 w-3" />
+          </button>
+          <span className="px-2 text-[11px] font-bold text-slate-800 tabular-nums">
+            {styleValue.sizePx}px
+          </span>
+          <button
+            type="button"
+            onClick={() => onChange({ sizePx: Math.min(72, styleValue.sizePx + 1) })}
+            className="px-2 py-1.5 text-slate-700 hover:bg-slate-100 cursor-pointer"
+            title={lang === 'ku' ? 'گەورەکردن' : 'Increase size'}
+          >
+            <Plus className="h-3 w-3" />
+          </button>
+        </div>
+
+        <input
+          type="color"
+          value={styleValue.color}
+          onChange={(e) => onChange({ color: e.target.value })}
+          title={lang === 'ku' ? 'ڕەنگی تێکست' : 'Text color'}
+          className="h-7 w-8 rounded border border-slate-300 cursor-pointer bg-white"
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => onChange({ bold: !styleValue.bold })}
+            className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold cursor-pointer ${
+              styleValue.bold
+                ? 'border-teal-600 bg-teal-600 text-white'
+                : 'border-slate-300 bg-white text-slate-700'
+            }`}
+          >
+            B
+          </button>
+          <button
+            type="button"
+            onClick={() => onChange({ italic: !styleValue.italic })}
+            className={`rounded-lg border px-2.5 py-1 text-[11px] italic font-serif cursor-pointer ${
+              styleValue.italic
+                ? 'border-teal-600 bg-teal-600 text-white'
+                : 'border-slate-300 bg-white text-slate-700'
+            }`}
+          >
+            I
+          </button>
+          {(
+            [
+              { v: 'right', Icon: AlignRight },
+              { v: 'center', Icon: AlignCenter },
+              { v: 'left', Icon: AlignLeft },
+            ] as const
+          ).map(({ v, Icon }) => (
+            <button
+              key={v}
+              type="button"
+              onClick={() => onChange({ align: v })}
+              className={`rounded-lg border p-1.5 cursor-pointer ${
+                styleValue.align === v
+                  ? 'border-teal-600 bg-teal-600 text-white'
+                  : 'border-slate-300 bg-white text-slate-600'
+              }`}
+            >
+              <Icon className="h-3 w-3" />
+            </button>
+          ))}
+        </div>
+
+        {/* Line Height Stepper */}
+        <div className="inline-flex items-center gap-1 text-[11px] text-slate-600">
+          <span className="font-semibold">
+            {lang === 'ku' ? 'بۆشایی دێڕ:' : 'Line:'}
+          </span>
+          <div className="inline-flex items-center rounded-lg border border-slate-300 bg-white overflow-hidden">
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  lineHeight: Math.max(1.0, Math.round((styleValue.lineHeight - 0.1) * 10) / 10),
+                })
+              }
+              className="px-1.5 py-1 hover:bg-slate-100 cursor-pointer"
+            >
+              <Minus className="h-3 w-3" />
+            </button>
+            <span className="px-1.5 font-bold tabular-nums">{styleValue.lineHeight}</span>
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  lineHeight: Math.min(2.6, Math.round((styleValue.lineHeight + 0.1) * 10) / 10),
+                })
+              }
+              className="px-1.5 py-1 hover:bg-slate-100 cursor-pointer"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 interface AdminCertificatePanelProps {
@@ -158,7 +308,11 @@ export default function AdminCertificatePanel({
   );
 
   const [studioTab, setStudioTab] = useState<StudioSection>('design');
-  const [selectedLayer, setSelectedLayer] = useState<CertificateLayerKey>('title');
+  const [selectedLayer, setSelectedLayer] = useState<string>('body');
+  const [expandedInlineStyle, setExpandedInlineStyle] = useState<string | null>(null);
+  const [activeTextTarget, setActiveTextTarget] = useState<string>('body');
+  const bodyTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const customTextRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const [saving, setSaving] = useState(false);
   const [uploadingAsset, setUploadingAsset] = useState(false);
 
@@ -208,20 +362,170 @@ export default function AdminCertificatePanel({
     };
   }, [dim.width]);
 
+  const getLayerPlacement = (
+    key: string
+  ): { visible: boolean; x: number; y: number; width: number } => {
+    if (key.startsWith('custom:')) {
+      const id = key.slice(7);
+      const found = (resolvedConfig.customTexts || []).find((c) => c.id === id);
+      return {
+        visible: found?.visible ?? true,
+        x: found?.x ?? 50,
+        y: found?.y ?? 70,
+        width: found?.width ?? 76,
+      };
+    }
+    return layouts[key as CertificateLayerKey] || { visible: true, x: 50, y: 50, width: 80 };
+  };
+
+  const getLayerTextStyle = (key: string): TextStyleBarValue | null => {
+    if (key.startsWith('custom:')) {
+      const id = key.slice(7);
+      const found = (resolvedConfig.customTexts || []).find((c) => c.id === id);
+      if (!found) return null;
+      return {
+        font: found.font || layouts.body.font,
+        sizePx: found.sizePx ?? layouts.body.sizePx,
+        color: found.color || layouts.body.color,
+        bold: found.bold ?? false,
+        italic: found.italic ?? false,
+        align: found.align || layouts.body.align,
+        lineHeight: found.lineHeight ?? 1.65,
+      };
+    }
+    const meta = LAYER_LABELS[key as CertificateLayerKey];
+    if (!meta?.isText) return null;
+    return layouts[key as CertificateLayerKey] as TextStyleBarValue;
+  };
+
+  const getLayerDisplayName = (key: string): string => {
+    if (key.startsWith('custom:')) {
+      const id = key.slice(7);
+      const idx = (resolvedConfig.customTexts || []).findIndex((c) => c.id === id);
+      return lang === 'ku'
+        ? `تێکستی زیادە #${idx >= 0 ? idx + 1 : 1}`
+        : `Custom Text #${idx >= 0 ? idx + 1 : 1}`;
+    }
+    const meta = LAYER_LABELS[key as CertificateLayerKey];
+    return meta ? (lang === 'ku' ? meta.ku : meta.en) : key;
+  };
+
   const updateLayer = (
-    layer: CertificateLayerKey,
+    layer: string,
     patch: Partial<CertificateTextBlockStyle & CertificateLayerPlacement>
   ) => {
+    if (layer.startsWith('custom:')) {
+      const customId = layer.slice(7);
+      setConfig((prev) => ({
+        ...prev,
+        customTexts: (prev.customTexts || []).map((item) =>
+          item.id === customId ? { ...item, ...patch } : item
+        ),
+      }));
+      return;
+    }
+    const builtIn = layer as CertificateLayerKey;
     setConfig((prev) => ({
       ...prev,
       layers: {
         ...(prev.layers || {}),
-        [layer]: {
-          ...((prev.layers?.[layer] as Record<string, unknown> | undefined) || {}),
+        [builtIn]: {
+          ...((prev.layers?.[builtIn] as Record<string, unknown> | undefined) || {}),
           ...patch,
         },
       },
     }));
+  };
+
+  const addCustomTextBlock = () => {
+    const newId = `ct-${Date.now()}`;
+    const existingCount = (config.customTexts || []).length;
+    const newItem: CertificateCustomTextItem = {
+      id: newId,
+      text:
+        lang === 'ku'
+          ? 'دەقی نوێ بنووسە... {{name}}'
+          : 'Enter custom text... {{name}}',
+      visible: true,
+      x: 50,
+      y: Math.min(82, 68 + existingCount * 6),
+      width: 76,
+      font: resolvedConfig.bodyFont,
+      sizePx: 16,
+      color: resolvedConfig.bodyColor,
+      bold: false,
+      italic: false,
+      align: resolvedConfig.textAlign || 'center',
+      lineHeight: 1.65,
+    };
+    setConfig((prev) => ({
+      ...prev,
+      customTexts: [...(prev.customTexts || []), newItem],
+    }));
+    const key = `custom:${newId}`;
+    setSelectedLayer(key);
+    setActiveTextTarget(key);
+  };
+
+  const updateCustomTextBlock = (id: string, patch: Partial<CertificateCustomTextItem>) => {
+    setConfig((prev) => ({
+      ...prev,
+      customTexts: (prev.customTexts || []).map((item) =>
+        item.id === id ? { ...item, ...patch } : item
+      ),
+    }));
+  };
+
+  const removeCustomTextBlock = (id: string) => {
+    setConfig((prev) => ({
+      ...prev,
+      customTexts: (prev.customTexts || []).filter((item) => item.id !== id),
+    }));
+    if (selectedLayer === `custom:${id}`) {
+      setSelectedLayer('body');
+    }
+    if (activeTextTarget === `custom:${id}`) {
+      setActiveTextTarget('body');
+    }
+  };
+
+  const insertTokenAtCursor = (token: string) => {
+    if (activeTextTarget.startsWith('custom:')) {
+      const id = activeTextTarget.slice(7);
+      const el = customTextRefs.current[id];
+      const currentItem = (config.customTexts || []).find((c) => c.id === id);
+      if (currentItem) {
+        if (el && typeof el.selectionStart === 'number') {
+          const start = el.selectionStart;
+          const end = el.selectionEnd ?? start;
+          const updated =
+            currentItem.text.slice(0, start) + token + currentItem.text.slice(end);
+          updateCustomTextBlock(id, { text: updated });
+          requestAnimationFrame(() => {
+            el.focus();
+            el.setSelectionRange(start + token.length, start + token.length);
+          });
+        } else {
+          updateCustomTextBlock(id, { text: `${currentItem.text} ${token}` });
+        }
+        return;
+      }
+    }
+
+    const el = bodyTextareaRef.current;
+    const baseText = resolvedConfig.bodyText;
+    if (el && typeof el.selectionStart === 'number') {
+      const start = el.selectionStart;
+      const end = el.selectionEnd ?? start;
+      const updated = baseText.slice(0, start) + token + baseText.slice(end);
+      setConfig((prev) => ({ ...prev, bodyText: updated }));
+      requestAnimationFrame(() => {
+        el.focus();
+        el.setSelectionRange(start + token.length, start + token.length);
+      });
+    } else {
+      setConfig((prev) => ({ ...prev, bodyText: `${baseText} ${token}` }));
+    }
   };
 
   // Dragging mouse/touch listeners
@@ -263,13 +567,13 @@ export default function AdminCertificatePanel({
   }, [dragState, previewScale, dim.width, dim.height, resolvedConfig.contentScale]);
 
   const handleLayerPointerDown = (
-    layer: CertificateLayerKey,
+    layer: string,
     e: React.PointerEvent<HTMLDivElement>
   ) => {
     e.preventDefault();
     e.stopPropagation();
     setSelectedLayer(layer);
-    const currentLayout = layouts[layer];
+    const currentLayout = getLayerPlacement(layer);
     setDragState({
       layer,
       startClientX: e.clientX,
@@ -281,26 +585,33 @@ export default function AdminCertificatePanel({
 
   const resetAllLayerPositions = () => {
     setConfig((prev) => {
-      if (!prev.layers) return prev;
       const nextLayers: NonNullable<CertificateConfig['layers']> = {};
-      for (const k of ALL_LAYER_KEYS) {
-        const entry = prev.layers[k];
-        if (!entry) continue;
-        const rest = { ...entry };
-        delete rest.x;
-        delete rest.y;
-        delete rest.width;
-        nextLayers[k] = rest;
+      if (prev.layers) {
+        for (const k of ALL_LAYER_KEYS) {
+          const entry = prev.layers[k];
+          if (!entry) continue;
+          const rest = { ...entry };
+          delete rest.x;
+          delete rest.y;
+          delete rest.width;
+          nextLayers[k] = rest;
+        }
       }
-      return { ...prev, layers: nextLayers };
+      const nextCustom = (prev.customTexts || []).map((c, i) => ({
+        ...c,
+        x: 50,
+        y: Math.min(82, 68 + i * 6),
+        width: 76,
+      }));
+      return { ...prev, layers: nextLayers, customTexts: nextCustom };
     });
     showToast(
       lang === 'ku' ? 'شوێنی هەموو بەشەکان گەڕایەوە سەر دۆخی سەرەتایی' : 'All positions reset'
     );
   };
 
-  const toggleLayerVisibility = (layer: CertificateLayerKey) => {
-    const currentlyVisible = layouts[layer].visible;
+  const toggleLayerVisibility = (layer: string) => {
+    const currentlyVisible = getLayerPlacement(layer).visible;
     updateLayer(layer, { visible: !currentlyVisible });
     if (layer === 'seal') {
       setConfig((prev) => ({ ...prev, showSeal: !currentlyVisible }));
@@ -660,11 +971,9 @@ export default function AdminCertificatePanel({
   };
 
   const activeSigningSlot = (config.signatures || []).find((s) => s.id === signingSigId);
-  const selectedLayout = layouts[selectedLayer];
-  const selectedMeta = LAYER_LABELS[selectedLayer];
-  const selectedTextLayout = selectedMeta.isText
-    ? (selectedLayout as (typeof layouts)['title'])
-    : null;
+  const selectedLayout = getLayerPlacement(selectedLayer);
+  const selectedTextLayout = getLayerTextStyle(selectedLayer);
+  const selectedLayerLabel = getLayerDisplayName(selectedLayer);
 
   return (
     <div className="space-y-6">
@@ -1245,20 +1554,15 @@ export default function AdminCertificatePanel({
                 <div className="rounded-2xl border border-teal-200/80 bg-teal-50/40 p-3 space-y-2">
                   <p className="text-[11px] font-bold text-teal-900">
                     {lang === 'ku'
-                      ? 'کلیلە داینامیکەکان (کلیک بکە بۆ زیادکردن بۆ ناو دەقی ناوەڕۆک):'
-                      : 'Dynamic Variables (click to insert into body text):'}
+                      ? 'کلیلە داینامیکەکان (لە شوێنی نیشانەگرەکەدا زیادیان دەکات):'
+                      : 'Dynamic Variables (inserts at cursor inside active text box):'}
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {CERTIFICATE_VARIABLE_TOKENS.map((item) => (
                       <button
                         key={item.token}
                         type="button"
-                        onClick={() =>
-                          setConfig((prev) => ({
-                            ...prev,
-                            bodyText: `${resolvedConfig.bodyText} ${item.token}`,
-                          }))
-                        }
+                        onClick={() => insertTokenAtCursor(item.token)}
                         className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-white px-2 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
                         title={item.token}
                       >
@@ -1269,21 +1573,35 @@ export default function AdminCertificatePanel({
                   </div>
                 </div>
 
-                {/* Each Text Field with Direct Hide/Show + Select on Canvas */}
+                {/* Each Text Field with Direct Hide/Show + Inline Style Toggle */}
                 <div className="space-y-3">
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
                       <label className="text-xs font-bold text-slate-700">
                         {lang === 'ku' ? 'ناوی دامەزراوە (سەرەوە)' : 'Top Organization Line'}
                       </label>
-                      <button
-                        type="button"
-                        onClick={() => toggleLayerVisibility('org')}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-teal-700 cursor-pointer"
-                      >
-                        {layouts.org.visible ? <Eye className="h-3.5 w-3.5 text-teal-600" /> : <EyeOff className="h-3.5 w-3.5 text-rose-500" />}
-                        <span>{layouts.org.visible ? (lang === 'ku' ? 'دیارە' : 'Shown') : (lang === 'ku' ? 'شاراوەیە' : 'Hidden')}</span>
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedInlineStyle((v) => (v === 'org' ? null : 'org'))
+                          }
+                          className="text-[11px] font-bold text-teal-700 hover:underline cursor-pointer"
+                        >
+                          {lang === 'ku' ? 'ستایل/فۆنت' : 'Style'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleLayerVisibility('org')}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 cursor-pointer"
+                        >
+                          {layouts.org.visible ? (
+                            <Eye className="h-3.5 w-3.5 text-teal-600" />
+                          ) : (
+                            <EyeOff className="h-3.5 w-3.5 text-rose-500" />
+                          )}
+                        </button>
+                      </div>
                     </div>
                     <input
                       type="text"
@@ -1294,21 +1612,42 @@ export default function AdminCertificatePanel({
                       }
                       className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
                     />
+                    {expandedInlineStyle === 'org' && (
+                      <InlineTextStyleStrip
+                        lang={lang}
+                        styleValue={layouts.org}
+                        onChange={(patch) => updateLayer('org', patch)}
+                      />
+                    )}
                   </div>
 
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
                       <label className="text-xs font-bold text-slate-700">
                         {lang === 'ku' ? 'سەردێڕی سەرەکی بڕوانامە' : 'Certificate Main Title'}
                       </label>
-                      <button
-                        type="button"
-                        onClick={() => toggleLayerVisibility('title')}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-teal-700 cursor-pointer"
-                      >
-                        {layouts.title.visible ? <Eye className="h-3.5 w-3.5 text-teal-600" /> : <EyeOff className="h-3.5 w-3.5 text-rose-500" />}
-                        <span>{layouts.title.visible ? (lang === 'ku' ? 'دیارە' : 'Shown') : (lang === 'ku' ? 'شاراوەیە' : 'Hidden')}</span>
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedInlineStyle((v) => (v === 'title' ? null : 'title'))
+                          }
+                          className="text-[11px] font-bold text-teal-700 hover:underline cursor-pointer"
+                        >
+                          {lang === 'ku' ? 'ستایل/فۆنت' : 'Style'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleLayerVisibility('title')}
+                          className="cursor-pointer"
+                        >
+                          {layouts.title.visible ? (
+                            <Eye className="h-3.5 w-3.5 text-teal-600" />
+                          ) : (
+                            <EyeOff className="h-3.5 w-3.5 text-rose-500" />
+                          )}
+                        </button>
+                      </div>
                     </div>
                     <input
                       type="text"
@@ -1319,6 +1658,13 @@ export default function AdminCertificatePanel({
                       }
                       className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold"
                     />
+                    {expandedInlineStyle === 'title' && (
+                      <InlineTextStyleStrip
+                        lang={lang}
+                        styleValue={layouts.title}
+                        onChange={(patch) => updateLayer('title', patch)}
+                      />
+                    )}
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
@@ -1327,13 +1673,30 @@ export default function AdminCertificatePanel({
                         <label className="text-xs font-bold text-slate-700">
                           {lang === 'ku' ? 'ژێرناونیشان' : 'Subtitle'}
                         </label>
-                        <button
-                          type="button"
-                          onClick={() => toggleLayerVisibility('subtitle')}
-                          className="cursor-pointer"
-                        >
-                          {layouts.subtitle.visible ? <Eye className="h-3.5 w-3.5 text-teal-600" /> : <EyeOff className="h-3.5 w-3.5 text-rose-500" />}
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedInlineStyle((v) =>
+                                v === 'subtitle' ? null : 'subtitle'
+                              )
+                            }
+                            className="text-[10px] font-bold text-teal-700 hover:underline cursor-pointer"
+                          >
+                            {lang === 'ku' ? 'فۆنت' : 'Font'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleLayerVisibility('subtitle')}
+                            className="cursor-pointer"
+                          >
+                            {layouts.subtitle.visible ? (
+                              <Eye className="h-3.5 w-3.5 text-teal-600" />
+                            ) : (
+                              <EyeOff className="h-3.5 w-3.5 text-rose-500" />
+                            )}
+                          </button>
+                        </div>
                       </div>
                       <input
                         type="text"
@@ -1351,13 +1714,28 @@ export default function AdminCertificatePanel({
                         <label className="text-xs font-bold text-slate-700">
                           {lang === 'ku' ? 'پێشگری ناو' : 'Name Prefix'}
                         </label>
-                        <button
-                          type="button"
-                          onClick={() => toggleLayerVisibility('name')}
-                          className="cursor-pointer"
-                        >
-                          {layouts.name.visible ? <Eye className="h-3.5 w-3.5 text-teal-600" /> : <EyeOff className="h-3.5 w-3.5 text-rose-500" />}
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedInlineStyle((v) => (v === 'name' ? null : 'name'))
+                            }
+                            className="text-[10px] font-bold text-teal-700 hover:underline cursor-pointer"
+                          >
+                            {lang === 'ku' ? 'فۆنت' : 'Font'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleLayerVisibility('name')}
+                            className="cursor-pointer"
+                          >
+                            {layouts.name.visible ? (
+                              <Eye className="h-3.5 w-3.5 text-teal-600" />
+                            ) : (
+                              <EyeOff className="h-3.5 w-3.5 text-rose-500" />
+                            )}
+                          </button>
+                        </div>
                       </div>
                       <input
                         type="text"
@@ -1371,45 +1749,234 @@ export default function AdminCertificatePanel({
                     </div>
                   </div>
 
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-xs font-bold text-slate-700">
+                  {expandedInlineStyle === 'subtitle' && (
+                    <InlineTextStyleStrip
+                      lang={lang}
+                      styleValue={layouts.subtitle}
+                      onChange={(patch) => updateLayer('subtitle', patch)}
+                    />
+                  )}
+                  {expandedInlineStyle === 'name' && (
+                    <InlineTextStyleStrip
+                      lang={lang}
+                      styleValue={layouts.name}
+                      onChange={(patch) => updateLayer('name', patch)}
+                    />
+                  )}
+
+                  {/* Featured Body Paragraph Card with Inline Font/Style/Add/Remove */}
+                  <div className="rounded-2xl border border-teal-200 bg-teal-50/25 p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-xs font-bold text-slate-900">
                         {lang === 'ku'
-                          ? 'دەقی ناوەڕۆکی بڕوانامە (Enter و Space)'
-                          : 'Body Paragraph'}
+                          ? 'دەقی ناوەڕۆکی بڕوانامە (پشتگیری Enter و Space دەکات)'
+                          : 'Body Paragraph (supports Enter & Spaces)'}
                       </label>
-                      <button
-                        type="button"
-                        onClick={() => toggleLayerVisibility('body')}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 cursor-pointer"
-                      >
-                        {layouts.body.visible ? <Eye className="h-3.5 w-3.5 text-teal-600" /> : <EyeOff className="h-3.5 w-3.5 text-rose-500" />}
-                        <span>{layouts.body.visible ? (lang === 'ku' ? 'دیارە' : 'Shown') : (lang === 'ku' ? 'شاراوەیە' : 'Hidden')}</span>
-                      </button>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              bodyText: getCertificateTextPreset('ku').bodyText || '',
+                            }))
+                          }
+                          className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                          title={lang === 'ku' ? 'گەڕاندنەوەی دەقی بنەڕەتی' : 'Reset default text'}
+                        >
+                          {lang === 'ku' ? 'بنەڕەت' : 'Default'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfig((prev) => ({ ...prev, bodyText: '' }))}
+                          className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                          title={lang === 'ku' ? 'بەتاڵکردن / لابردنی دەق' : 'Clear text'}
+                        >
+                          {lang === 'ku' ? 'لابردنی دەق' : 'Clear'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleLayerVisibility('body')}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-bold text-slate-700 cursor-pointer"
+                        >
+                          {layouts.body.visible ? (
+                            <Eye className="h-3.5 w-3.5 text-teal-600" />
+                          ) : (
+                            <EyeOff className="h-3.5 w-3.5 text-rose-500" />
+                          )}
+                          <span>
+                            {layouts.body.visible
+                              ? lang === 'ku'
+                                ? 'دیارە'
+                                : 'Shown'
+                              : lang === 'ku'
+                                ? 'شاراوە'
+                                : 'Hidden'}
+                          </span>
+                        </button>
+                      </div>
                     </div>
+
                     <textarea
+                      ref={bodyTextareaRef}
                       rows={4}
                       value={resolvedConfig.bodyText}
-                      onFocus={() => setSelectedLayer('body')}
+                      onFocus={() => {
+                        setSelectedLayer('body');
+                        setActiveTextTarget('body');
+                      }}
                       onChange={(e) =>
                         setConfig((prev) => ({ ...prev, bodyText: e.target.value }))
                       }
-                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs leading-relaxed"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs leading-relaxed focus:border-teal-600 focus:outline-none"
+                    />
+
+                    {/* Always-visible Inline Font, Size (-/+), Color & Style Bar for Body */}
+                    <InlineTextStyleStrip
+                      lang={lang}
+                      styleValue={layouts.body}
+                      onChange={(patch) => updateLayer('body', patch)}
                     />
                   </div>
 
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
+                  {/* Unlimited Add / Remove Extra Custom Text Blocks */}
+                  <div className="rounded-2xl border border-slate-200 bg-white p-3 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-slate-800">
+                          {lang === 'ku'
+                            ? 'تێکست و پەرەگرافی تر (زیادکردن / لابردن)'
+                            : 'Extra Custom Texts (Add / Remove)'}
+                        </p>
+                        <p className="text-[10px] text-slate-500">
+                          {lang === 'ku'
+                            ? 'هەر تێکستێکی تر بتەوێت زیادی بکە، شوێنەکەی ڕابکێشە، و فۆنتەکەی بگۆڕە.'
+                            : 'Add extra draggable text boxes anywhere on the certificate.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={addCustomTextBlock}
+                        className="inline-flex items-center gap-1 rounded-xl bg-teal-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-teal-800 cursor-pointer shrink-0"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>{lang === 'ku' ? 'زیادکردنی تێکست' : 'Add Text'}</span>
+                      </button>
+                    </div>
+
+                    {(resolvedConfig.customTexts || []).map((cItem, idx) => {
+                      const layerKey = `custom:${cItem.id}`;
+                      const cVis = cItem.visible !== false;
+                      const cStyle: TextStyleBarValue = {
+                        font: cItem.font || layouts.body.font,
+                        sizePx: cItem.sizePx ?? layouts.body.sizePx,
+                        color: cItem.color || layouts.body.color,
+                        bold: cItem.bold ?? false,
+                        italic: cItem.italic ?? false,
+                        align: cItem.align || layouts.body.align,
+                        lineHeight: cItem.lineHeight ?? 1.65,
+                      };
+                      return (
+                        <div
+                          key={cItem.id}
+                          className={`rounded-xl border p-2.5 space-y-2 ${
+                            selectedLayer === layerKey
+                              ? 'border-teal-500 bg-teal-50/30'
+                              : 'border-slate-200 bg-slate-50/50'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedLayer(layerKey);
+                                setActiveTextTarget(layerKey);
+                              }}
+                              className="font-bold text-slate-800 hover:text-teal-700 cursor-pointer"
+                            >
+                              {lang === 'ku' ? `تێکستی زیادە #${idx + 1}` : `Custom Text #${idx + 1}`}{' '}
+                              <span className="font-mono text-[10px] text-slate-500" dir="ltr">
+                                ({cItem.x ?? 50}%, {cItem.y ?? 70}%)
+                              </span>
+                            </button>
+
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => toggleLayerVisibility(layerKey)}
+                                className="p-1 rounded hover:bg-white cursor-pointer"
+                              >
+                                {cVis ? (
+                                  <Eye className="h-3.5 w-3.5 text-teal-600" />
+                                ) : (
+                                  <EyeOff className="h-3.5 w-3.5 text-rose-500" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeCustomTextBlock(cItem.id)}
+                                className="inline-flex items-center gap-0.5 rounded px-1.5 py-1 text-rose-600 hover:bg-rose-50 font-bold cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>{lang === 'ku' ? 'لابردن' : 'Remove'}</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          <textarea
+                            ref={(el) => {
+                              customTextRefs.current[cItem.id] = el;
+                            }}
+                            rows={2}
+                            value={cItem.text}
+                            onFocus={() => {
+                              setSelectedLayer(layerKey);
+                              setActiveTextTarget(layerKey);
+                            }}
+                            onChange={(e) =>
+                              updateCustomTextBlock(cItem.id, { text: e.target.value })
+                            }
+                            className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs leading-relaxed"
+                          />
+
+                          <InlineTextStyleStrip
+                            lang={lang}
+                            styleValue={cStyle}
+                            onChange={(patch) => updateCustomTextBlock(cItem.id, patch)}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
                       <label className="text-xs font-bold text-slate-700">
                         {lang === 'ku' ? 'دێڕی کۆتایی' : 'Footer Note'}
                       </label>
-                      <button
-                        type="button"
-                        onClick={() => toggleLayerVisibility('footer')}
-                        className="cursor-pointer"
-                      >
-                        {layouts.footer.visible ? <Eye className="h-3.5 w-3.5 text-teal-600" /> : <EyeOff className="h-3.5 w-3.5 text-rose-500" />}
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedInlineStyle((v) => (v === 'footer' ? null : 'footer'))
+                          }
+                          className="text-[11px] font-bold text-teal-700 hover:underline cursor-pointer"
+                        >
+                          {lang === 'ku' ? 'ستایل/فۆنت' : 'Style'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleLayerVisibility('footer')}
+                          className="cursor-pointer"
+                        >
+                          {layouts.footer.visible ? (
+                            <Eye className="h-3.5 w-3.5 text-teal-600" />
+                          ) : (
+                            <EyeOff className="h-3.5 w-3.5 text-rose-500" />
+                          )}
+                        </button>
+                      </div>
                     </div>
                     <input
                       type="text"
@@ -1420,6 +1987,13 @@ export default function AdminCertificatePanel({
                       }
                       className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
                     />
+                    {expandedInlineStyle === 'footer' && (
+                      <InlineTextStyleStrip
+                        lang={lang}
+                        styleValue={layouts.footer}
+                        onChange={(patch) => updateLayer('footer', patch)}
+                      />
+                    )}
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
@@ -1486,11 +2060,14 @@ export default function AdminCertificatePanel({
                   </button>
                 </div>
 
-                {/* All Layers List with Visibility Toggle */}
+                {/* All Layers List (Built-in + Custom Texts) with Visibility Toggle */}
                 <div className="flex flex-wrap gap-1.5">
-                  {ALL_LAYER_KEYS.map((key) => {
+                  {[
+                    ...ALL_LAYER_KEYS,
+                    ...(resolvedConfig.customTexts || []).map((c) => `custom:${c.id}`),
+                  ].map((key) => {
                     const isSelected = selectedLayer === key;
-                    const isVis = layouts[key].visible;
+                    const isVis = getLayerPlacement(key).visible;
                     return (
                       <div
                         key={key}
@@ -1505,7 +2082,7 @@ export default function AdminCertificatePanel({
                           onClick={() => setSelectedLayer(key)}
                           className="px-2.5 py-1.5 cursor-pointer hover:bg-slate-50"
                         >
-                          {lang === 'ku' ? LAYER_LABELS[key].ku : LAYER_LABELS[key].en}
+                          {getLayerDisplayName(key)}
                         </button>
                         <button
                           type="button"
@@ -1529,9 +2106,7 @@ export default function AdminCertificatePanel({
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
                       <Move className="h-4 w-4 text-teal-600" />
-                      <span>
-                        {lang === 'ku' ? selectedMeta.ku : selectedMeta.en}
-                      </span>
+                      <span>{selectedLayerLabel}</span>
                     </div>
                     <button
                       type="button"
@@ -2426,7 +3001,7 @@ export default function AdminCertificatePanel({
                   : 'Drag any text/logo directly to move • Selected:'}
               </span>
               <span className="rounded-lg bg-teal-50 border border-teal-200 px-2 py-0.5 font-bold text-teal-800">
-                {lang === 'ku' ? selectedMeta.ku : selectedMeta.en}
+                {selectedLayerLabel}
               </span>
               <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-mono text-slate-600 tabular-nums" dir="ltr">
                 X:{selectedLayout.x}% Y:{selectedLayout.y}%

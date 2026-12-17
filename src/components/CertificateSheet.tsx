@@ -11,7 +11,6 @@ import {
 } from '@/lib/certificate-defaults';
 import type {
   CertificateConfig,
-  CertificateLayerKey,
   CertificateLayerPlacement,
   CourseLogoItem,
 } from '@/lib/types';
@@ -137,11 +136,11 @@ function LayerBox({
   onPointerDown,
   children,
 }: {
-  layerKey: CertificateLayerKey;
+  layerKey: string;
   placement: CertificateLayerPlacement;
   interactive?: boolean;
   selected?: boolean;
-  onPointerDown?: (layer: CertificateLayerKey, e: React.PointerEvent<HTMLDivElement>) => void;
+  onPointerDown?: (layer: string, e: React.PointerEvent<HTMLDivElement>) => void;
   children: React.ReactNode;
 }) {
   if (placement.visible === false) return null;
@@ -190,9 +189,9 @@ export function CertificateSheet({
   courseLogos: CourseLogoItem[];
   vars: CertificateRenderVars;
   interactive?: boolean;
-  selectedLayer?: CertificateLayerKey | null;
+  selectedLayer?: string | null;
   showCenterGuide?: boolean;
-  onLayerPointerDown?: (layer: CertificateLayerKey, e: React.PointerEvent<HTMLDivElement>) => void;
+  onLayerPointerDown?: (layer: string, e: React.PointerEvent<HTMLDivElement>) => void;
   className?: string;
 }) {
   const orientation = config.orientation || 'landscape';
@@ -687,6 +686,43 @@ export function CertificateSheet({
             </div>
           </LayerBox>
         )}
+
+        {/* 11. Extra Custom Text Blocks */}
+        {(config.customTexts || []).map((item) => {
+          const resolved = resolveCertificateText(item.text, vars);
+          if (!resolved.trim()) return null;
+          const layerKey = `custom:${item.id}`;
+          return (
+            <LayerBox
+              key={item.id}
+              layerKey={layerKey}
+              placement={{
+                visible: item.visible ?? true,
+                x: item.x ?? 50,
+                y: item.y ?? 70,
+                width: item.width ?? 76,
+              }}
+              interactive={interactive}
+              selected={selectedLayer === layerKey}
+              onPointerDown={onLayerPointerDown}
+            >
+              <p
+                style={{
+                  fontFamily: resolveFontFamily(item.font || layouts.body.font),
+                  fontSize: `${item.sizePx ?? layouts.body.sizePx}px`,
+                  color: item.color || layouts.body.color,
+                  fontWeight: item.bold ? 700 : 400,
+                  fontStyle: item.italic ? 'italic' : 'normal',
+                  textAlign: alignToCss(item.align || layouts.body.align),
+                  lineHeight: item.lineHeight ?? 1.65,
+                }}
+                className="whitespace-pre-wrap px-2 py-0.5"
+              >
+                {resolved}
+              </p>
+            </LayerBox>
+          );
+        })}
       </div>
     </div>
   );

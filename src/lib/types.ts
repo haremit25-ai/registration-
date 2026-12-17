@@ -69,6 +69,11 @@ export interface CertificateTextBlockStyle extends CertificateLayerPlacement {
   lineHeight?: number;
 }
 
+export interface CertificateCustomTextItem extends CertificateTextBlockStyle {
+  id: string;
+  text: string;
+}
+
 export type CertificateBackgroundMode =
   | 'template'
   | 'solid'
@@ -152,6 +157,7 @@ export interface CertificateConfig {
     signatures?: CertificateLayerPlacement;
     seal?: CertificateLayerPlacement;
   };
+  customTexts?: CertificateCustomTextItem[];
 }
 
 export interface CourseRecord {
