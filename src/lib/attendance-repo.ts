@@ -1,0 +1,899 @@
+import { getPool } from './db';
+import {
+  buildEmployeeIdentityKey,
+  evaluateCheckInTiming,
+  getZonedDateTimeParts,
+  normalizePhone,
+  slugifyCourseTitle,
+  toAsciiDigits,
+} from './kurdish-helpers';
+import type {
+  AttendanceLogItem,
+  AttendanceStatus,
+  CourseRecord,
+  CourseSessionAdmin,
+  CourseSessionPublic,
+  EmployeeProgressItem,
+} from './types';
+
+function formatDateValue(val: unknown): string {
+  if (val instanceof Date) {
+    return val.toISOString().slice(0, 10);
+  }
+  return String(val).slice(0, 10);
+}
+
+function formatTimeValue(val: unknown): string {
+  return String(val).slice(0, 8);
+}
+
+function mapCourse(row: Record<string, unknown>): CourseRecord {
+  return {
+    id: String(row.id),
+    slug: String(row.slug),
+    title_ku: String(row.title_ku),
+    title_en: row.title_en ? String(row.title_en) : null,
+    description_ku: row.description_ku ? String(row.description_ku) : null,
+    description_en: row.description_en ? String(row.description_en) : null,
+    location_ku: row.location_ku ? String(row.location_ku) : null,
+    location_en: row.location_en ? String(row.location_en) : null,
+    instructor_name: row.instructor_name ? String(row.instructor_name) : null,
+    timezone: String(row.timezone || 'Asia/Baghdad'),
+    grace_period_minutes: Number(row.grace_period_minutes ?? 15),
+    early_checkin_minutes: Number(row.early_checkin_minutes ?? 60),
+    enforce_time_window: Boolean(row.enforce_time_window),
+    require_daily_pin: Boolean(row.require_daily_pin),
+    is_active: Boolean(row.is_active),
+    is_default: Boolean(row.is_default),
+    created_at: new Date(String(row.created_at)).toISOString(),
+    updated_at: new Date(String(row.updated_at)).toISOString(),
+  };
+}
+
+function mapPublicSession(row: Record<string, unknown>): CourseSessionPublic {
+  return {
+    id: String(row.id),
+    course_id: String(row.course_id),
+    day_number: Number(row.day_number),
+    title_ku: String(row.title_ku),
+    title_en: row.title_en ? String(row.title_en) : null,
+    session_date: formatDateValue(row.session_date),
+    start_time: formatTimeValue(row.start_time),
+    end_time: formatTimeValue(row.end_time),
+    is_open: Boolean(row.is_open),
+  };
+}
+
+function mapAdminSession(row: Record<string, unknown>): CourseSessionAdmin {
+  return {
+    ...mapPublicSession(row),
+    daily_pin: row.daily_pin ? String(row.daily_pin) : null,
+  };
+}
+
+export async function getPublicOrganizationInfo(): Promise<{
+  organizationNameKu: string;
+  organizationNameEn: string;
+}> {
+  const pool = getPool();
+  const res = await pool.query(
+    `SELECT organization_name_ku, organization_name_en FROM public.admin_settings WHERE id = 1`
+  );
+  if (res.rows.length === 0) {
+    return {
+      organizationNameKu: 'سیستەمی تۆمارکردنی ئامادەبووانی خول',
+      organizationNameEn: 'Training Attendance System',
+    };
+  }
+  return {
+    organizationNameKu: String(res.rows[0].organization_name_ku),
+    organizationNameEn: String(res.rows[0].organization_name_en),
+  };
+}
+
+export async function getPublicCourseWithSessions(slug?: string): Promise<{
+  course: CourseRecord | null;
+  sessions: CourseSessionPublic[];
+  otherCourses: Array<{ id: string; slug: string; title_ku: string; title_en: string | null }>;
+  zonedNow: { date: string; time: string };
+}> {
+  const pool = getPool();
+
+  let courseRow: Record<string, unknown> | undefined;
+  if (slug) {
+    const res = await pool.query(
+      `SELECT * FROM public.courses WHERE slug = $1 AND is_active = true LIMIT 1`,
+      [slug]
+    );
+    courseRow = res.rows[0];
+  } else {
+    const res = await pool.query(
+      `SELECT * FROM public.courses
+       WHERE is_active = true
+       ORDER BY is_default DESC, created_at DESC
+       LIMIT 1`
+    );
+    courseRow = res.rows[0];
+  }
+
+  const othersRes = await pool.query(
+    `SELECT id, slug, title_ku, title_en
+     FROM public.courses
+     WHERE is_active = true
+     ORDER BY is_default DESC, created_at DESC`
+  );
+
+  if (!courseRow) {
+    return {
+      course: null,
+      sessions: [],
+      otherCourses: othersRes.rows.map((r) => ({
+        id: String(r.id),
+        slug: String(r.slug),
+        title_ku: String(r.title_ku),
+        title_en: r.title_en ? String(r.title_en) : null,
+      })),
+      zonedNow: getZonedDateTimeParts('Asia/Baghdad'),
+    };
+  }
+
+  const course = mapCourse(courseRow);
+  const sessionsRes = await pool.query(
+    `SELECT id, course_id, day_number, title_ku, title_en, session_date, start_time, end_time, is_open
+     FROM public.course_sessions
+     WHERE course_id = $1
+     ORDER BY day_number ASC`,
+    [course.id]
+  );
+
+  const zoned = getZonedDateTimeParts(course.timezone);
+
+  return {
+    course,
+    sessions: sessionsRes.rows.map(mapPublicSession),
+    otherCourses: othersRes.rows.map((r) => ({
+      id: String(r.id),
+      slug: String(r.slug),
+      title_ku: String(r.title_ku),
+      title_en: r.title_en ? String(r.title_en) : null,
+    })),
+    zonedNow: { date: zoned.date, time: zoned.time },
+  };
+}
+
+export async function getEmployeeProgressForCourse(
+  courseId: string,
+  employeeId: string
+): Promise<EmployeeProgressItem[]> {
+  const pool = getPool();
+  const res = await pool.query(
+    `SELECT
+       cs.id AS session_id,
+       cs.day_number,
+       cs.title_ku,
+       cs.title_en,
+       cs.session_date,
+       cs.start_time,
+       cs.end_time,
+       ar.status,
+       COALESCE(ar.minutes_late, 0) AS minutes_late,
+       ar.checked_in_at
+     FROM public.course_sessions cs
+     LEFT JOIN public.attendance_records ar
+       ON ar.session_id = cs.id AND ar.employee_id = $2
+     WHERE cs.course_id = $1
+     ORDER BY cs.day_number ASC`,
+    [courseId, employeeId]
+  );
+
+  return res.rows.map((r) => ({
+    session_id: String(r.session_id),
+    day_number: Number(r.day_number),
+    title_ku: String(r.title_ku),
+    title_en: r.title_en ? String(r.title_en) : null,
+    session_date: formatDateValue(r.session_date),
+    start_time: formatTimeValue(r.start_time),
+    end_time: formatTimeValue(r.end_time),
+    status: r.status ? (String(r.status) as AttendanceStatus) : null,
+    minutes_late: Number(r.minutes_late ?? 0),
+    checked_in_at: r.checked_in_at ? new Date(String(r.checked_in_at)).toISOString() : null,
+  }));
+}
+
+export async function findEmployeeProfileAndProgress(params: {
+  courseId: string;
+  query: string;
+}): Promise<{
+  employee: {
+    id: string;
+    fullName: string;
+    department: string;
+    phone: string;
+    employeeCode: string | null;
+    jobTitle: string | null;
+  } | null;
+  progress: EmployeeProgressItem[];
+}> {
+  const pool = getPool();
+  const trimmed = params.query.trim();
+  const normPhone = normalizePhone(trimmed);
+  const normCode = toAsciiDigits(trimmed).trim().toLowerCase().replace(/\s+/g, '');
+
+  const empRes = await pool.query(
+    `SELECT id, full_name, department, phone, employee_code, job_title
+     FROM public.employees
+     WHERE identity_key = $1
+        OR ($2 <> '' AND identity_key = $2)
+        OR ($3 <> '' AND lower(regexp_replace(COALESCE(employee_code, ''), '\\s+', '', 'g')) = $3)
+     LIMIT 1`,
+    [
+      normPhone ? `phone:${normPhone}` : '__none__',
+      normCode ? `code:${normCode}` : '',
+      normCode,
+    ]
+  );
+
+  if (empRes.rows.length === 0) {
+    return { employee: null, progress: [] };
+  }
+
+  const row = empRes.rows[0];
+  const progress = await getEmployeeProgressForCourse(params.courseId, String(row.id));
+
+  return {
+    employee: {
+      id: String(row.id),
+      fullName: String(row.full_name),
+      department: String(row.department),
+      phone: String(row.phone),
+      employeeCode: row.employee_code ? String(row.employee_code) : null,
+      jobTitle: row.job_title ? String(row.job_title) : null,
+    },
+    progress,
+  };
+}
+
+export async function submitEmployeeCheckIn(input: {
+  courseId: string;
+  sessionId: string;
+  fullName: string;
+  department: string;
+  phone: string;
+  employeeCode?: string;
+  jobTitle?: string;
+  dailyPin?: string;
+  userAgent?: string;
+}): Promise<
+  | {
+      ok: true;
+      alreadyCheckedIn: boolean;
+      record: {
+        id: string;
+        employeeId: string;
+        fullName: string;
+        department: string;
+        phone: string;
+        employeeCode: string | null;
+        status: AttendanceStatus;
+        minutesLate: number;
+        checkedInAt: string;
+        dayNumber: number;
+        sessionTitleKu: string;
+        sessionTitleEn: string | null;
+      };
+      progress: EmployeeProgressItem[];
+    }
+  | {
+      ok: false;
+      code:
+        | 'not_found'
+        | 'course_inactive'
+        | 'session_closed'
+        | 'not_today'
+        | 'too_early'
+        | 'window_closed'
+        | 'invalid_pin';
+    }
+> {
+  const pool = getPool();
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    const courseRes = await client.query(
+      `SELECT * FROM public.courses WHERE id = $1 LIMIT 1`,
+      [input.courseId]
+    );
+    if (courseRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return { ok: false, code: 'not_found' };
+    }
+    const course = mapCourse(courseRes.rows[0]);
+    if (!course.is_active) {
+      await client.query('ROLLBACK');
+      return { ok: false, code: 'course_inactive' };
+    }
+
+    const sessionRes = await client.query(
+      `SELECT * FROM public.course_sessions WHERE id = $1 AND course_id = $2 LIMIT 1`,
+      [input.sessionId, input.courseId]
+    );
+    if (sessionRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return { ok: false, code: 'not_found' };
+    }
+    const session = mapAdminSession(sessionRes.rows[0]);
+
+    if (!session.is_open) {
+      await client.query('ROLLBACK');
+      return { ok: false, code: 'session_closed' };
+    }
+
+    if (course.require_daily_pin && session.daily_pin) {
+      const providedPin = toAsciiDigits(input.dailyPin ?? '').trim();
+      const expectedPin = toAsciiDigits(session.daily_pin).trim();
+      if (!providedPin || providedPin !== expectedPin) {
+        await client.query('ROLLBACK');
+        return { ok: false, code: 'invalid_pin' };
+      }
+    }
+
+    const timing = evaluateCheckInTiming({
+      sessionDate: session.session_date,
+      startTime: session.start_time,
+      endTime: session.end_time,
+      gracePeriodMinutes: course.grace_period_minutes,
+      earlyCheckinMinutes: course.early_checkin_minutes,
+      enforceTimeWindow: course.enforce_time_window,
+      timezone: course.timezone,
+    });
+
+    if (!timing.allowed) {
+      await client.query('ROLLBACK');
+      return { ok: false, code: timing.reason ?? 'window_closed' };
+    }
+
+    const cleanPhone = normalizePhone(input.phone) || toAsciiDigits(input.phone).trim();
+    const cleanCode = input.employeeCode?.trim() || null;
+    const cleanJob = input.jobTitle?.trim() || null;
+    const identityKey = buildEmployeeIdentityKey(cleanPhone, cleanCode);
+
+    const empRes = await client.query(
+      `INSERT INTO public.employees (
+         identity_key, full_name, department, phone, employee_code, job_title
+       ) VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (identity_key) DO UPDATE SET
+         full_name = EXCLUDED.full_name,
+         department = EXCLUDED.department,
+         phone = EXCLUDED.phone,
+         employee_code = COALESCE(EXCLUDED.employee_code, public.employees.employee_code),
+         job_title = COALESCE(EXCLUDED.job_title, public.employees.job_title),
+         updated_at = now()
+       RETURNING id, full_name, department, phone, employee_code`,
+      [identityKey, input.fullName.trim(), input.department.trim(), cleanPhone, cleanCode, cleanJob]
+    );
+
+    const employeeId = String(empRes.rows[0].id);
+
+    const existingRes = await client.query(
+      `SELECT id, status, minutes_late, checked_in_at, full_name_snapshot, department_snapshot, phone_snapshot, employee_code_snapshot
+       FROM public.attendance_records
+       WHERE session_id = $1 AND employee_id = $2
+       LIMIT 1`,
+      [session.id, employeeId]
+    );
+
+    let recordRow: Record<string, unknown>;
+    let alreadyCheckedIn = false;
+
+    if (existingRes.rows.length > 0) {
+      alreadyCheckedIn = true;
+      recordRow = existingRes.rows[0];
+    } else {
+      const insertRes = await client.query(
+        `INSERT INTO public.attendance_records (
+           course_id, session_id, employee_id,
+           full_name_snapshot, department_snapshot, phone_snapshot, employee_code_snapshot,
+           status, minutes_late, check_in_method, user_agent
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'qr',$10)
+         RETURNING id, status, minutes_late, checked_in_at, full_name_snapshot, department_snapshot, phone_snapshot, employee_code_snapshot`,
+        [
+          course.id,
+          session.id,
+          employeeId,
+          input.fullName.trim(),
+          input.department.trim(),
+          cleanPhone,
+          cleanCode,
+          timing.status,
+          timing.minutesLate,
+          input.userAgent?.slice(0, 250) || null,
+        ]
+      );
+      recordRow = insertRes.rows[0];
+    }
+
+    await client.query('COMMIT');
+
+    const progress = await getEmployeeProgressForCourse(course.id, employeeId);
+
+    return {
+      ok: true,
+      alreadyCheckedIn,
+      record: {
+        id: String(recordRow.id),
+        employeeId,
+        fullName: String(recordRow.full_name_snapshot),
+        department: String(recordRow.department_snapshot),
+        phone: String(recordRow.phone_snapshot),
+        employeeCode: recordRow.employee_code_snapshot
+          ? String(recordRow.employee_code_snapshot)
+          : null,
+        status: String(recordRow.status) as AttendanceStatus,
+        minutesLate: Number(recordRow.minutes_late ?? 0),
+        checkedInAt: new Date(String(recordRow.checked_in_at)).toISOString(),
+        dayNumber: session.day_number,
+        sessionTitleKu: session.title_ku,
+        sessionTitleEn: session.title_en,
+      },
+      progress,
+    };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function listAdminCoursesWithSessions(): Promise<
+  Array<{
+    course: CourseRecord;
+    sessions: CourseSessionAdmin[];
+    stats: {
+      totalCheckins: number;
+      uniqueEmployees: number;
+    };
+  }>
+> {
+  const pool = getPool();
+  const coursesRes = await pool.query(
+    `SELECT c.*,
+       (SELECT count(*)::int FROM public.attendance_records ar WHERE ar.course_id = c.id) AS total_checkins,
+       (SELECT count(DISTINCT ar.employee_id)::int FROM public.attendance_records ar WHERE ar.course_id = c.id) AS unique_employees
+     FROM public.courses c
+     ORDER BY c.is_default DESC, c.created_at DESC`
+  );
+
+  const sessionsRes = await pool.query(
+    `SELECT * FROM public.course_sessions ORDER BY course_id, day_number ASC`
+  );
+
+  const sessionMap = new Map<string, CourseSessionAdmin[]>();
+  for (const row of sessionsRes.rows) {
+    const cid = String(row.course_id);
+    const list = sessionMap.get(cid) ?? [];
+    list.push(mapAdminSession(row));
+    sessionMap.set(cid, list);
+  }
+
+  return coursesRes.rows.map((r) => ({
+    course: mapCourse(r),
+    sessions: sessionMap.get(String(r.id)) ?? [],
+    stats: {
+      totalCheckins: Number(r.total_checkins ?? 0),
+      uniqueEmployees: Number(r.unique_employees ?? 0),
+    },
+  }));
+}
+
+export async function getAdminCourseAttendance(courseId: string): Promise<{
+  course: CourseRecord | null;
+  sessions: CourseSessionAdmin[];
+  logs: AttendanceLogItem[];
+}> {
+  const pool = getPool();
+  const courseRes = await pool.query(`SELECT * FROM public.courses WHERE id = $1 LIMIT 1`, [
+    courseId,
+  ]);
+  if (courseRes.rows.length === 0) {
+    return { course: null, sessions: [], logs: [] };
+  }
+
+  const course = mapCourse(courseRes.rows[0]);
+  const sessionsRes = await pool.query(
+    `SELECT * FROM public.course_sessions WHERE course_id = $1 ORDER BY day_number ASC`,
+    [courseId]
+  );
+
+  const logsRes = await pool.query(
+    `SELECT
+       ar.id,
+       ar.course_id,
+       ar.session_id,
+       ar.employee_id,
+       cs.day_number,
+       cs.title_ku AS session_title_ku,
+       cs.title_en AS session_title_en,
+       cs.session_date,
+       ar.full_name_snapshot AS full_name,
+       ar.department_snapshot AS department,
+       ar.phone_snapshot AS phone,
+       ar.employee_code_snapshot AS employee_code,
+       e.job_title,
+       ar.checked_in_at,
+       ar.status,
+       ar.minutes_late,
+       ar.check_in_method,
+       ar.notes
+     FROM public.attendance_records ar
+     JOIN public.course_sessions cs ON cs.id = ar.session_id
+     JOIN public.employees e ON e.id = ar.employee_id
+     WHERE ar.course_id = $1
+     ORDER BY ar.checked_in_at DESC`,
+    [courseId]
+  );
+
+  return {
+    course,
+    sessions: sessionsRes.rows.map(mapAdminSession),
+    logs: logsRes.rows.map((r) => ({
+      id: String(r.id),
+      course_id: String(r.course_id),
+      session_id: String(r.session_id),
+      employee_id: String(r.employee_id),
+      day_number: Number(r.day_number),
+      session_title_ku: String(r.session_title_ku),
+      session_title_en: r.session_title_en ? String(r.session_title_en) : null,
+      session_date: formatDateValue(r.session_date),
+      full_name: String(r.full_name),
+      department: String(r.department),
+      phone: String(r.phone),
+      employee_code: r.employee_code ? String(r.employee_code) : null,
+      job_title: r.job_title ? String(r.job_title) : null,
+      checked_in_at: new Date(String(r.checked_in_at)).toISOString(),
+      status: String(r.status) as AttendanceStatus,
+      minutes_late: Number(r.minutes_late ?? 0),
+      check_in_method: String(r.check_in_method) as 'qr' | 'manual_admin',
+      notes: r.notes ? String(r.notes) : null,
+    })),
+  };
+}
+
+export async function createCourseWithSessions(input: {
+  titleKu: string;
+  titleEn?: string;
+  slug?: string;
+  descriptionKu?: string;
+  descriptionEn?: string;
+  locationKu?: string;
+  locationEn?: string;
+  instructorName?: string;
+  gracePeriodMinutes: number;
+  earlyCheckinMinutes: number;
+  enforceTimeWindow: boolean;
+  requireDailyPin: boolean;
+  isDefault: boolean;
+  sessions: Array<{
+    dayNumber: number;
+    titleKu: string;
+    titleEn?: string;
+    sessionDate: string;
+    startTime: string;
+    endTime: string;
+    dailyPin?: string;
+    isOpen: boolean;
+  }>;
+}): Promise<CourseRecord> {
+  const pool = getPool();
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    if (input.isDefault) {
+      await client.query(`UPDATE public.courses SET is_default = false WHERE is_default = true`);
+    }
+
+    const baseSlug = input.slug?.trim()
+      ? slugifyCourseTitle(input.slug)
+      : slugifyCourseTitle(input.titleEn || input.titleKu);
+
+    // Ensure slug uniqueness
+    const slugCheck = await client.query(`SELECT id FROM public.courses WHERE slug = $1`, [
+      baseSlug,
+    ]);
+    const finalSlug =
+      slugCheck.rows.length > 0 ? `${baseSlug}-${Date.now().toString(36).slice(-4)}` : baseSlug;
+
+    const courseRes = await client.query(
+      `INSERT INTO public.courses (
+         slug, title_ku, title_en, description_ku, description_en,
+         location_ku, location_en, instructor_name,
+         grace_period_minutes, early_checkin_minutes,
+         enforce_time_window, require_daily_pin, is_active, is_default
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,true,$13)
+       RETURNING *`,
+      [
+        finalSlug,
+        input.titleKu.trim(),
+        input.titleEn?.trim() || null,
+        input.descriptionKu?.trim() || null,
+        input.descriptionEn?.trim() || null,
+        input.locationKu?.trim() || null,
+        input.locationEn?.trim() || null,
+        input.instructorName?.trim() || null,
+        input.gracePeriodMinutes,
+        input.earlyCheckinMinutes,
+        input.enforceTimeWindow,
+        input.requireDailyPin,
+        input.isDefault,
+      ]
+    );
+
+    const course = mapCourse(courseRes.rows[0]);
+
+    for (const s of input.sessions) {
+      await client.query(
+        `INSERT INTO public.course_sessions (
+           course_id, day_number, title_ku, title_en, session_date, start_time, end_time, daily_pin, is_open
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [
+          course.id,
+          s.dayNumber,
+          s.titleKu.trim(),
+          s.titleEn?.trim() || null,
+          s.sessionDate,
+          s.startTime,
+          s.endTime,
+          s.dailyPin?.trim() || null,
+          s.isOpen,
+        ]
+      );
+    }
+
+    await client.query('COMMIT');
+    return course;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function updateCourseAndSessions(
+  courseId: string,
+  input: {
+    titleKu: string;
+    titleEn?: string;
+    descriptionKu?: string;
+    descriptionEn?: string;
+    locationKu?: string;
+    locationEn?: string;
+    instructorName?: string;
+    gracePeriodMinutes: number;
+    earlyCheckinMinutes: number;
+    enforceTimeWindow: boolean;
+    requireDailyPin: boolean;
+    isActive: boolean;
+    isDefault: boolean;
+    sessions: Array<{
+      id?: string;
+      dayNumber: number;
+      titleKu: string;
+      titleEn?: string;
+      sessionDate: string;
+      startTime: string;
+      endTime: string;
+      dailyPin?: string;
+      isOpen: boolean;
+    }>;
+  }
+): Promise<CourseRecord | null> {
+  const pool = getPool();
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    if (input.isDefault) {
+      await client.query(
+        `UPDATE public.courses SET is_default = false WHERE is_default = true AND id <> $1`,
+        [courseId]
+      );
+    }
+
+    const res = await client.query(
+      `UPDATE public.courses SET
+         title_ku = $2,
+         title_en = $3,
+         description_ku = $4,
+         description_en = $5,
+         location_ku = $6,
+         location_en = $7,
+         instructor_name = $8,
+         grace_period_minutes = $9,
+         early_checkin_minutes = $10,
+         enforce_time_window = $11,
+         require_daily_pin = $12,
+         is_active = $13,
+         is_default = $14,
+         updated_at = now()
+       WHERE id = $1
+       RETURNING *`,
+      [
+        courseId,
+        input.titleKu.trim(),
+        input.titleEn?.trim() || null,
+        input.descriptionKu?.trim() || null,
+        input.descriptionEn?.trim() || null,
+        input.locationKu?.trim() || null,
+        input.locationEn?.trim() || null,
+        input.instructorName?.trim() || null,
+        input.gracePeriodMinutes,
+        input.earlyCheckinMinutes,
+        input.enforceTimeWindow,
+        input.requireDailyPin,
+        input.isActive,
+        input.isDefault,
+      ]
+    );
+
+    if (res.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+
+    const keepSessionIds: string[] = [];
+    for (const s of input.sessions) {
+      if (s.id) {
+        const up = await client.query(
+          `UPDATE public.course_sessions SET
+             day_number = $2,
+             title_ku = $3,
+             title_en = $4,
+             session_date = $5,
+             start_time = $6,
+             end_time = $7,
+             daily_pin = $8,
+             is_open = $9
+           WHERE id = $1 AND course_id = $10
+           RETURNING id`,
+          [
+            s.id,
+            s.dayNumber,
+            s.titleKu.trim(),
+            s.titleEn?.trim() || null,
+            s.sessionDate,
+            s.startTime,
+            s.endTime,
+            s.dailyPin?.trim() || null,
+            s.isOpen,
+            courseId,
+          ]
+        );
+        if (up.rows[0]) keepSessionIds.push(String(up.rows[0].id));
+      } else {
+        const ins = await client.query(
+          `INSERT INTO public.course_sessions (
+             course_id, day_number, title_ku, title_en, session_date, start_time, end_time, daily_pin, is_open
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+           RETURNING id`,
+          [
+            courseId,
+            s.dayNumber,
+            s.titleKu.trim(),
+            s.titleEn?.trim() || null,
+            s.sessionDate,
+            s.startTime,
+            s.endTime,
+            s.dailyPin?.trim() || null,
+            s.isOpen,
+          ]
+        );
+        keepSessionIds.push(String(ins.rows[0].id));
+      }
+    }
+
+    if (keepSessionIds.length > 0) {
+      await client.query(
+        `DELETE FROM public.course_sessions WHERE course_id = $1 AND NOT (id = ANY($2::uuid[]))`,
+        [courseId, keepSessionIds]
+      );
+    }
+
+    await client.query('COMMIT');
+    return mapCourse(res.rows[0]);
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function adminManualCheckIn(input: {
+  courseId: string;
+  sessionId: string;
+  fullName: string;
+  department: string;
+  phone: string;
+  employeeCode?: string;
+  jobTitle?: string;
+  status: AttendanceStatus;
+  minutesLate: number;
+  notes?: string;
+}): Promise<{ id: string }> {
+  const pool = getPool();
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    const cleanPhone = normalizePhone(input.phone) || toAsciiDigits(input.phone).trim();
+    const cleanCode = input.employeeCode?.trim() || null;
+    const identityKey = buildEmployeeIdentityKey(cleanPhone, cleanCode);
+
+    const empRes = await client.query(
+      `INSERT INTO public.employees (
+         identity_key, full_name, department, phone, employee_code, job_title
+       ) VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (identity_key) DO UPDATE SET
+         full_name = EXCLUDED.full_name,
+         department = EXCLUDED.department,
+         phone = EXCLUDED.phone,
+         employee_code = COALESCE(EXCLUDED.employee_code, public.employees.employee_code),
+         job_title = COALESCE(EXCLUDED.job_title, public.employees.job_title),
+         updated_at = now()
+       RETURNING id`,
+      [
+        identityKey,
+        input.fullName.trim(),
+        input.department.trim(),
+        cleanPhone,
+        cleanCode,
+        input.jobTitle?.trim() || null,
+      ]
+    );
+
+    const employeeId = String(empRes.rows[0].id);
+
+    const recRes = await client.query(
+      `INSERT INTO public.attendance_records (
+         course_id, session_id, employee_id,
+         full_name_snapshot, department_snapshot, phone_snapshot, employee_code_snapshot,
+         status, minutes_late, check_in_method, notes
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'manual_admin',$10)
+       ON CONFLICT (session_id, employee_id) DO UPDATE SET
+         status = EXCLUDED.status,
+         minutes_late = EXCLUDED.minutes_late,
+         notes = EXCLUDED.notes,
+         full_name_snapshot = EXCLUDED.full_name_snapshot,
+         department_snapshot = EXCLUDED.department_snapshot
+       RETURNING id`,
+      [
+        input.courseId,
+        input.sessionId,
+        employeeId,
+        input.fullName.trim(),
+        input.department.trim(),
+        cleanPhone,
+        cleanCode,
+        input.status,
+        Math.max(0, input.minutesLate),
+        input.notes?.trim() || null,
+      ]
+    );
+
+    await client.query('COMMIT');
+    return { id: String(recRes.rows[0].id) };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
