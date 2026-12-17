@@ -1481,7 +1481,7 @@ export default function AdminDashboard() {
     lang === 'ku' ? sessionState.organizationNameKu : sessionState.organizationNameEn;
 
   return (
-    <div dir={isRtl ? 'rtl' : 'ltr'} className="min-h-screen bg-slate-50 text-slate-900">
+    <div dir={isRtl ? 'rtl' : 'ltr'} className="min-h-screen print:min-h-0 bg-slate-50 text-slate-900">
       {/* Toast Notification */}
       {toastMsg && (
         <div className="print:hidden fixed bottom-5 end-5 z-50 flex items-center gap-2 rounded-2xl bg-slate-900 px-4 py-3 text-xs font-bold text-white shadow-xl">
@@ -1593,7 +1593,13 @@ export default function AdminDashboard() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 sm:px-6 py-6 space-y-6">
+      <main
+        className={
+          activeTab === 'certificates'
+            ? 'mx-auto max-w-7xl px-4 sm:px-6 py-6 space-y-6 print:max-w-none print:px-0 print:py-0 print:m-0 print:space-y-0'
+            : 'mx-auto max-w-7xl px-4 sm:px-6 py-6 space-y-6'
+        }
+      >
         {/* TAB 1: OVERVIEW & ATTENDANCE */}
         {activeTab === 'overview' && (
           <div className="print:hidden space-y-6">

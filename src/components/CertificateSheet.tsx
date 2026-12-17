@@ -4,6 +4,7 @@ import { Award } from 'lucide-react';
 import {
   CERTIFICATE_TEMPLATES,
   getDefaultLayerLayouts,
+  getEffectiveLogoPlacement,
   PAPER_SIZE_DIMENSIONS,
   resolveCertificateText,
   resolveFontFamily,
@@ -65,64 +66,6 @@ function CornerOrnament({
   );
 }
 
-function CertificateLogoStrip({
-  logos,
-  heightPx,
-}: {
-  logos: CourseLogoItem[];
-  heightPx: number;
-}) {
-  if (!logos.length) return null;
-  const visible = logos.slice(0, 5);
-
-  if (visible.length === 1) {
-    return (
-      <div className="flex items-center justify-center w-full">
-        <img
-          src={visible[0].url}
-          alt={visible[0].alt || 'Logo'}
-          style={{ height: `${heightPx}px` }}
-          className="w-auto max-w-[240px] object-contain pointer-events-none"
-        />
-      </div>
-    );
-  }
-
-  if (visible.length === 2) {
-    return (
-      <div dir="rtl" className="flex items-center justify-between w-full gap-6 px-2">
-        <img
-          src={visible[0].url}
-          alt={visible[0].alt || 'Logo Right'}
-          style={{ height: `${heightPx}px` }}
-          className="w-auto max-w-[220px] object-contain pointer-events-none"
-        />
-        <img
-          src={visible[1].url}
-          alt={visible[1].alt || 'Logo Left'}
-          style={{ height: `${heightPx}px` }}
-          className="w-auto max-w-[220px] object-contain pointer-events-none"
-        />
-      </div>
-    );
-  }
-
-  return (
-    <div dir="rtl" className="flex items-center justify-between w-full gap-4">
-      {visible.map((logo, idx) => (
-        <div key={logo.id} className="flex-1 flex items-center justify-center">
-          <img
-            src={logo.url}
-            alt={logo.alt || `Logo ${idx + 1}`}
-            style={{ height: `${heightPx}px` }}
-            className="w-auto max-w-full object-contain pointer-events-none"
-          />
-        </div>
-      ))}
-    </div>
-  );
-}
-
 export const A4_DIMENSIONS = {
   landscape: { width: 1123, height: 794 },
   portrait: { width: 794, height: 1123 },
@@ -133,14 +76,18 @@ function LayerBox({
   placement,
   interactive,
   selected,
+  showSelectionGuides = false,
   onPointerDown,
+  onDoubleClick,
   children,
 }: {
   layerKey: string;
   placement: CertificateLayerPlacement;
   interactive?: boolean;
   selected?: boolean;
+  showSelectionGuides?: boolean;
   onPointerDown?: (layer: string, e: React.PointerEvent<HTMLDivElement>) => void;
+  onDoubleClick?: (layer: string, e: React.MouseEvent<HTMLDivElement>) => void;
   children: React.ReactNode;
 }) {
   if (placement.visible === false) return null;
@@ -148,7 +95,7 @@ function LayerBox({
   const boxStyle: React.CSSProperties = {
     left: `${placement.x ?? 50}%`,
     top: `${placement.y ?? 50}%`,
-    width: `${placement.width ?? 80}%`,
+    ...(placement.width && placement.width > 0 ? { width: `${placement.width}%` } : {}),
     transform: 'translate(-50%, -50%)',
   };
 
@@ -160,12 +107,19 @@ function LayerBox({
           ? (e) => onPointerDown(layerKey, e)
           : undefined
       }
+      onDoubleClick={
+        interactive && onDoubleClick
+          ? (e) => onDoubleClick(layerKey, e)
+          : undefined
+      }
       className={`absolute z-10 ${
         interactive
-          ? `cursor-grab active:cursor-grabbing rounded-lg transition-shadow ${
-              selected
-                ? 'ring-2 ring-teal-500 ring-offset-2 ring-offset-transparent bg-teal-500/[0.04]'
-                : 'hover:ring-1 hover:ring-teal-400/70'
+          ? `cursor-grab active:cursor-grabbing rounded-lg transition-shadow select-none ${
+              showSelectionGuides
+                ? selected
+                  ? 'ring-2 ring-teal-500 ring-offset-2 ring-offset-transparent bg-teal-500/[0.04]'
+                  : 'hover:ring-1 hover:ring-teal-400/70'
+                : ''
             }`
           : ''
       }`}
@@ -182,7 +136,9 @@ export function CertificateSheet({
   interactive = false,
   selectedLayer = null,
   showCenterGuide = false,
+  showSelectionGuides = false,
   onLayerPointerDown,
+  onLayerDoubleClick,
   className = '',
 }: {
   config: CertificateConfig;
@@ -191,7 +147,9 @@ export function CertificateSheet({
   interactive?: boolean;
   selectedLayer?: string | null;
   showCenterGuide?: boolean;
+  showSelectionGuides?: boolean;
   onLayerPointerDown?: (layer: string, e: React.PointerEvent<HTMLDivElement>) => void;
+  onLayerDoubleClick?: (layer: string, e: React.MouseEvent<HTMLDivElement>) => void;
   className?: string;
 }) {
   const orientation = config.orientation || 'landscape';
@@ -220,7 +178,6 @@ export function CertificateSheet({
       ? (courseLogos || []).filter((l) => l.visible !== false && !hiddenSet.has(l.id))
       : (config.logos || []).filter((l) => l.visible !== false);
 
-  const logoHeight = config.logoHeightPx || 64;
   const framePadding = config.framePaddingPx ?? 16;
   const showFrame = config.showFrame ?? true;
   const showWatermark = config.showWatermark ?? bgMode !== 'custom-image';
@@ -396,18 +353,42 @@ export function CertificateSheet({
             : undefined
         }
       >
-        {/* 1. Logos Strip */}
-        {effectiveLogos.length > 0 && (
-          <LayerBox
-            layerKey="logos"
-            placement={layouts.logos}
-            interactive={interactive}
-            selected={selectedLayer === 'logos'}
-            onPointerDown={onLayerPointerDown}
-          >
-            <CertificateLogoStrip logos={effectiveLogos} heightPx={logoHeight} />
-          </LayerBox>
-        )}
+        {/* 1. Individual Freely Movable Logos */}
+        {layouts.logos.visible !== false &&
+          effectiveLogos.slice(0, 5).map((logo, idx, arr) => {
+            const logoKey = `logo:${logo.id}`;
+            const logoPos = getEffectiveLogoPlacement(
+              logo.id,
+              idx,
+              arr.length,
+              config,
+              layouts.logos
+            );
+            return (
+              <LayerBox
+                key={logo.id}
+                layerKey={logoKey}
+                placement={{
+                  visible: true,
+                  x: logoPos.x,
+                  y: logoPos.y,
+                  width: 0,
+                }}
+                interactive={interactive}
+                selected={selectedLayer === logoKey}
+                showSelectionGuides={showSelectionGuides}
+                onPointerDown={onLayerPointerDown}
+                onDoubleClick={onLayerDoubleClick}
+              >
+                <img
+                  src={logo.url}
+                  alt={logo.alt || `Logo ${idx + 1}`}
+                  style={{ height: `${logoPos.heightPx}px` }}
+                  className="w-auto max-w-[260px] object-contain pointer-events-none"
+                />
+              </LayerBox>
+            );
+          })}
 
         {/* 2. Organization Name */}
         {orgResolved && (
@@ -416,7 +397,9 @@ export function CertificateSheet({
             placement={layouts.org}
             interactive={interactive}
             selected={selectedLayer === 'org'}
+            showSelectionGuides={showSelectionGuides}
             onPointerDown={onLayerPointerDown}
+            onDoubleClick={onLayerDoubleClick}
           >
             <p
               style={{
@@ -442,7 +425,9 @@ export function CertificateSheet({
             placement={layouts.title}
             interactive={interactive}
             selected={selectedLayer === 'title'}
+            showSelectionGuides={showSelectionGuides}
             onPointerDown={onLayerPointerDown}
+            onDoubleClick={onLayerDoubleClick}
           >
             <div style={{ textAlign: alignToCss(layouts.title.align) }} className="px-2 py-0.5">
               <h1
@@ -481,7 +466,9 @@ export function CertificateSheet({
             placement={layouts.subtitle}
             interactive={interactive}
             selected={selectedLayer === 'subtitle'}
+            showSelectionGuides={showSelectionGuides}
             onPointerDown={onLayerPointerDown}
+            onDoubleClick={onLayerDoubleClick}
           >
             <p
               style={{
@@ -506,7 +493,9 @@ export function CertificateSheet({
           placement={layouts.name}
           interactive={interactive}
           selected={selectedLayer === 'name'}
+          showSelectionGuides={showSelectionGuides}
           onPointerDown={onLayerPointerDown}
+          onDoubleClick={onLayerDoubleClick}
         >
           <div style={{ textAlign: alignToCss(layouts.name.align) }} className="px-2 py-0.5">
             <div
@@ -536,7 +525,9 @@ export function CertificateSheet({
             placement={layouts.body}
             interactive={interactive}
             selected={selectedLayer === 'body'}
+            showSelectionGuides={showSelectionGuides}
             onPointerDown={onLayerPointerDown}
+            onDoubleClick={onLayerDoubleClick}
           >
             <p
               style={{
@@ -562,7 +553,9 @@ export function CertificateSheet({
             placement={layouts.footer}
             interactive={interactive}
             selected={selectedLayer === 'footer'}
+            showSelectionGuides={showSelectionGuides}
             onPointerDown={onLayerPointerDown}
+            onDoubleClick={onLayerDoubleClick}
           >
             <p
               style={{
@@ -588,7 +581,9 @@ export function CertificateSheet({
             placement={layouts.signatures}
             interactive={interactive}
             selected={selectedLayer === 'signatures'}
+            showSelectionGuides={showSelectionGuides}
             onPointerDown={onLayerPointerDown}
+            onDoubleClick={onLayerDoubleClick}
           >
             <div className="flex items-end justify-around gap-4 px-2 py-1">
               {visibleSignatures.map((sig) => (
@@ -637,7 +632,9 @@ export function CertificateSheet({
             placement={layouts.seal}
             interactive={interactive}
             selected={selectedLayer === 'seal'}
+            showSelectionGuides={showSelectionGuides}
             onPointerDown={onLayerPointerDown}
+            onDoubleClick={onLayerDoubleClick}
           >
             <div className="flex justify-center py-1">
               {config.sealImageUrl ? (
@@ -672,7 +669,9 @@ export function CertificateSheet({
             placement={layouts.serial}
             interactive={interactive}
             selected={selectedLayer === 'serial'}
+            showSelectionGuides={showSelectionGuides}
             onPointerDown={onLayerPointerDown}
+            onDoubleClick={onLayerDoubleClick}
           >
             <div
               style={{
@@ -712,7 +711,9 @@ export function CertificateSheet({
               }}
               interactive={interactive}
               selected={selectedLayer === layerKey}
+              showSelectionGuides={showSelectionGuides}
               onPointerDown={onLayerPointerDown}
+              onDoubleClick={onLayerDoubleClick}
             >
               <p
                 style={{

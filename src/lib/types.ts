@@ -98,6 +98,12 @@ export interface CertificateSignature {
   visible?: boolean;
 }
 
+export interface CertificateLogoPlacement {
+  x?: number;
+  y?: number;
+  heightPx?: number;
+}
+
 export interface CertificateConfig {
   templateId?: string;
   contentLang?: 'auto' | 'ku' | 'en';
@@ -146,6 +152,7 @@ export interface CertificateConfig {
   hiddenCourseLogoIds?: string[];
   logos?: CourseLogoItem[];
   logoHeightPx?: number;
+  logoLayouts?: Record<string, CertificateLogoPlacement>;
   signatures?: CertificateSignature[];
   showSeal?: boolean;
   sealLabel?: string;

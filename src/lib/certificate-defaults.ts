@@ -151,21 +151,77 @@ export function resolveFontFamily(key?: CertificateFontKey): string {
 export const PAPER_SIZE_DIMENSIONS: Record<
   CertificatePaperPreset,
   {
-    landscape: { width: number; height: number; cssSize: string; label: string };
-    portrait: { width: number; height: number; cssSize: string; label: string };
+    landscape: {
+      width: number;
+      height: number;
+      mmWidth: number;
+      mmHeight: number;
+      cssSize: string;
+      label: string;
+    };
+    portrait: {
+      width: number;
+      height: number;
+      mmWidth: number;
+      mmHeight: number;
+      cssSize: string;
+      label: string;
+    };
   }
 > = {
   a4: {
-    landscape: { width: 1123, height: 794, cssSize: 'A4 landscape', label: 'A4 297×210mm' },
-    portrait: { width: 794, height: 1123, cssSize: 'A4 portrait', label: 'A4 210×297mm' },
+    landscape: {
+      width: 1123,
+      height: 794,
+      mmWidth: 297,
+      mmHeight: 210,
+      cssSize: 'A4 landscape',
+      label: 'A4 297×210mm',
+    },
+    portrait: {
+      width: 794,
+      height: 1123,
+      mmWidth: 210,
+      mmHeight: 297,
+      cssSize: 'A4 portrait',
+      label: 'A4 210×297mm',
+    },
   },
   a5: {
-    landscape: { width: 794, height: 560, cssSize: 'A5 landscape', label: 'A5 210×148mm' },
-    portrait: { width: 560, height: 794, cssSize: 'A5 portrait', label: 'A5 148×210mm' },
+    landscape: {
+      width: 794,
+      height: 560,
+      mmWidth: 210,
+      mmHeight: 148,
+      cssSize: 'A5 landscape',
+      label: 'A5 210×148mm',
+    },
+    portrait: {
+      width: 560,
+      height: 794,
+      mmWidth: 148,
+      mmHeight: 210,
+      cssSize: 'A5 portrait',
+      label: 'A5 148×210mm',
+    },
   },
   letter: {
-    landscape: { width: 1056, height: 816, cssSize: 'letter landscape', label: 'Letter 279×216mm' },
-    portrait: { width: 816, height: 1056, cssSize: 'letter portrait', label: 'Letter 216×279mm' },
+    landscape: {
+      width: 1056,
+      height: 816,
+      mmWidth: 279.4,
+      mmHeight: 215.9,
+      cssSize: 'letter landscape',
+      label: 'Letter 279×216mm',
+    },
+    portrait: {
+      width: 816,
+      height: 1056,
+      mmWidth: 215.9,
+      mmHeight: 279.4,
+      cssSize: 'letter portrait',
+      label: 'Letter 216×279mm',
+    },
   },
 };
 
@@ -471,7 +527,8 @@ export function formatCourseDateRange(sessions: CourseSessionAdmin[]): string {
 export function mergeCertificateDefaults(
   course: CourseRecord,
   sessions: CourseSessionAdmin[],
-  orgDisplay: string
+  orgDisplay: string,
+  uiLang: 'ku' | 'en' = 'ku'
 ): Required<
   Pick<
     CertificateConfig,
@@ -528,6 +585,35 @@ export function mergeCertificateDefaults(
   const preset =
     CERTIFICATE_TEMPLATES.find((t) => t.id === cfg.templateId) || CERTIFICATE_TEMPLATES[0];
   const kuDefaults = getCertificateTextPreset('ku');
+  const enDefaults = getCertificateTextPreset('en');
+  const targetPresetLang: 'ku' | 'en' =
+    cfg.contentLang === 'en'
+      ? 'en'
+      : cfg.contentLang === 'ku'
+        ? 'ku'
+        : cfg.direction === 'ltr'
+          ? 'en'
+          : cfg.direction === 'rtl'
+            ? 'ku'
+            : uiLang;
+  const activeDefaults = targetPresetLang === 'en' ? enDefaults : kuDefaults;
+
+  const resolveDefaultText = (
+    savedVal: string | undefined,
+    kuDef: string | undefined,
+    enDef: string | undefined,
+    fallback: string
+  ): string => {
+    if (savedVal === undefined) return fallback;
+    if (targetPresetLang === 'en' && savedVal === kuDef) {
+      return enDef ?? fallback;
+    }
+    if (targetPresetLang === 'ku' && savedVal === enDef) {
+      return kuDef ?? fallback;
+    }
+    return savedVal;
+  };
+
   const lastSessionDate =
     sessions.length > 0
       ? [...sessions].sort((a, b) => a.session_date.localeCompare(b.session_date)).at(-1)
@@ -563,23 +649,48 @@ export function mergeCertificateDefaults(
     direction: cfg.direction || 'auto',
     contentLang: cfg.contentLang || 'auto',
     accentColor: cfg.accentColor || preset.defaultAccent,
-    orgText: cfg.orgText ?? kuDefaults.orgText ?? orgDisplay,
-    titleText: cfg.titleText ?? kuDefaults.titleText ?? '',
-    subtitleText: cfg.subtitleText ?? kuDefaults.subtitleText ?? '',
-    namePrefixText: cfg.namePrefixText ?? kuDefaults.namePrefixText ?? '',
-    bodyText: cfg.bodyText ?? kuDefaults.bodyText ?? '',
-    footerNoteText: cfg.footerNoteText ?? kuDefaults.footerNoteText ?? '',
+    orgText: cfg.orgText ?? activeDefaults.orgText ?? orgDisplay,
+    titleText: resolveDefaultText(
+      cfg.titleText,
+      kuDefaults.titleText,
+      enDefaults.titleText,
+      activeDefaults.titleText ?? ''
+    ),
+    subtitleText: resolveDefaultText(
+      cfg.subtitleText,
+      kuDefaults.subtitleText,
+      enDefaults.subtitleText,
+      activeDefaults.subtitleText ?? ''
+    ),
+    namePrefixText: resolveDefaultText(
+      cfg.namePrefixText,
+      kuDefaults.namePrefixText,
+      enDefaults.namePrefixText,
+      activeDefaults.namePrefixText ?? ''
+    ),
+    bodyText: resolveDefaultText(
+      cfg.bodyText,
+      kuDefaults.bodyText,
+      enDefaults.bodyText,
+      activeDefaults.bodyText ?? ''
+    ),
+    footerNoteText: resolveDefaultText(
+      cfg.footerNoteText,
+      kuDefaults.footerNoteText,
+      enDefaults.footerNoteText,
+      activeDefaults.footerNoteText ?? ''
+    ),
     issueDateText: cfg.issueDateText ?? lastSessionDate,
     serialFormat: cfg.serialFormat ?? 'CERT-{{code}}',
-    titleFont: cfg.titleFont || 'noto-arabic',
+    titleFont: cfg.titleFont || activeDefaults.titleFont || 'noto-arabic',
     titleSizePx: cfg.titleSizePx ?? 36,
     titleColor: cfg.titleColor || preset.defaultTitleColor,
-    nameFont: cfg.nameFont || 'noto-arabic',
+    nameFont: cfg.nameFont || activeDefaults.nameFont || 'noto-arabic',
     nameSizePx: cfg.nameSizePx ?? 42,
     nameColor: cfg.nameColor || preset.defaultNameColor,
     nameBold: cfg.nameBold ?? true,
     nameItalic: cfg.nameItalic ?? false,
-    bodyFont: cfg.bodyFont || 'noto-arabic',
+    bodyFont: cfg.bodyFont || activeDefaults.bodyFont || 'noto-arabic',
     bodySizePx: cfg.bodySizePx ?? 18,
     bodyColor: cfg.bodyColor || preset.defaultBodyColor,
     textAlign: cfg.textAlign || 'center',
@@ -592,6 +703,28 @@ export function mergeCertificateDefaults(
     sealLabel: cfg.sealLabel ?? 'OFFICIAL CERTIFICATE',
     sealImageUrl: cfg.sealImageUrl || '',
     layers: cfg.layers || {},
+  };
+}
+
+export function getEffectiveLogoPlacement(
+  logoId: string,
+  index: number,
+  totalCount: number,
+  config: CertificateConfig,
+  logosGroupPlacement: ResolvedLayerPlacement
+): { visible: boolean; x: number; y: number; heightPx: number } {
+  const custom = config.logoLayouts?.[logoId];
+  let defaultX = logosGroupPlacement.x;
+  if (totalCount === 2) {
+    defaultX = index === 0 ? 82 : 18;
+  } else if (totalCount >= 3) {
+    defaultX = Math.round((84 - index * (68 / (totalCount - 1))) * 10) / 10;
+  }
+  return {
+    visible: logosGroupPlacement.visible,
+    x: custom?.x ?? defaultX,
+    y: custom?.y ?? logosGroupPlacement.y,
+    heightPx: custom?.heightPx ?? (config.logoHeightPx || 64),
   };
 }
 

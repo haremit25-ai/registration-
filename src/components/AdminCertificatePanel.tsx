@@ -39,6 +39,7 @@ import {
   formatCourseDateRange,
   getCertificateTextPreset,
   getDefaultLayerLayouts,
+  getEffectiveLogoPlacement,
   LAYER_LABELS,
   mergeCertificateDefaults,
   PAPER_SIZE_DIMENSIONS,
@@ -287,7 +288,7 @@ export default function AdminCertificatePanel({
   const dict = t(lang);
 
   const [config, setConfig] = useState<CertificateConfig>(() =>
-    mergeCertificateDefaults(course, sessions, orgDisplay)
+    mergeCertificateDefaults(course, sessions, orgDisplay, lang)
   );
 
   const resolvedConfig = useMemo(
@@ -295,9 +296,10 @@ export default function AdminCertificatePanel({
       mergeCertificateDefaults(
         { ...course, certificate_config: config },
         sessions,
-        orgDisplay
+        orgDisplay,
+        lang
       ),
-    [course, config, sessions, orgDisplay]
+    [course, config, sessions, orgDisplay, lang]
   );
 
   const preset = useMemo(
@@ -322,6 +324,10 @@ export default function AdminCertificatePanel({
   const [activeTextTarget, setActiveTextTarget] = useState<string>('body');
   const bodyTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const customTextRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+  const quickTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const quickInputRef = useRef<HTMLInputElement | null>(null);
+  const [showPreviewBorders, setShowPreviewBorders] = useState(false);
+  const [quickControlOpen, setQuickControlOpen] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploadingAsset, setUploadingAsset] = useState(false);
 
@@ -371,9 +377,50 @@ export default function AdminCertificatePanel({
     };
   }, [dim.width]);
 
+  const activeEffectiveLogos = useMemo(() => {
+    const hiddenSet = new Set(resolvedConfig.hiddenCourseLogoIds || []);
+    const base =
+      resolvedConfig.useCourseLogos !== false
+        ? (course.logos || []).filter((l) => l.visible !== false && !hiddenSet.has(l.id))
+        : (resolvedConfig.logos || []).filter((l) => l.visible !== false);
+    return base.slice(0, 5);
+  }, [
+    resolvedConfig.useCourseLogos,
+    resolvedConfig.hiddenCourseLogoIds,
+    resolvedConfig.logos,
+    course.logos,
+  ]);
+
   const getLayerPlacement = (
     key: string
   ): { visible: boolean; x: number; y: number; width: number } => {
+    if (key.startsWith('logo:')) {
+      const logoId = key.slice(5);
+      const idx = activeEffectiveLogos.findIndex((l) => l.id === logoId);
+      const pos = getEffectiveLogoPlacement(
+        logoId,
+        idx >= 0 ? idx : 0,
+        Math.max(1, activeEffectiveLogos.length),
+        resolvedConfig,
+        layouts.logos
+      );
+      const allLogoItems =
+        resolvedConfig.useCourseLogos !== false
+          ? course.logos || []
+          : resolvedConfig.logos || [];
+      const rawLogo = allLogoItems.find((l) => l.id === logoId);
+      const logoVisible = rawLogo
+        ? resolvedConfig.useCourseLogos !== false
+          ? rawLogo.visible !== false && !(resolvedConfig.hiddenCourseLogoIds || []).includes(logoId)
+          : rawLogo.visible !== false
+        : true;
+      return {
+        visible: layouts.logos.visible && logoVisible,
+        x: pos.x,
+        y: pos.y,
+        width: 24,
+      };
+    }
     if (key.startsWith('custom:')) {
       const id = key.slice(7);
       const found = (resolvedConfig.customTexts || []).find((c) => c.id === id);
@@ -408,6 +455,17 @@ export default function AdminCertificatePanel({
   };
 
   const getLayerDisplayName = (key: string): string => {
+    if (key.startsWith('logo:')) {
+      const logoId = key.slice(5);
+      const list =
+        resolvedConfig.useCourseLogos !== false
+          ? course.logos || []
+          : resolvedConfig.logos || [];
+      const idx = list.findIndex((l) => l.id === logoId);
+      return lang === 'ku'
+        ? `لۆگۆ #${idx >= 0 ? idx + 1 : 1}`
+        : `Logo #${idx >= 0 ? idx + 1 : 1}`;
+    }
     if (key.startsWith('custom:')) {
       const id = key.slice(7);
       const idx = (resolvedConfig.customTexts || []).findIndex((c) => c.id === id);
@@ -421,8 +479,24 @@ export default function AdminCertificatePanel({
 
   const updateLayer = (
     layer: string,
-    patch: Partial<CertificateTextBlockStyle & CertificateLayerPlacement>
+    patch: Partial<CertificateTextBlockStyle & CertificateLayerPlacement> & { heightPx?: number }
   ) => {
+    if (layer.startsWith('logo:')) {
+      const logoId = layer.slice(5);
+      setConfig((prev) => ({
+        ...prev,
+        logoLayouts: {
+          ...(prev.logoLayouts || {}),
+          [logoId]: {
+            ...(prev.logoLayouts?.[logoId] || {}),
+            ...(typeof patch.x === 'number' ? { x: patch.x } : {}),
+            ...(typeof patch.y === 'number' ? { y: patch.y } : {}),
+            ...(typeof patch.heightPx === 'number' ? { heightPx: patch.heightPx } : {}),
+          },
+        },
+      }));
+      return;
+    }
     if (layer.startsWith('custom:')) {
       const customId = layer.slice(7);
       setConfig((prev) => ({
@@ -592,6 +666,61 @@ export default function AdminCertificatePanel({
     });
   };
 
+  const handleLayerDoubleClick = (
+    layer: string,
+    e: React.MouseEvent<HTMLDivElement>
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setSelectedLayer(layer);
+    setQuickControlOpen(true);
+    requestAnimationFrame(() => {
+      if (layer === 'body' || layer.startsWith('custom:')) {
+        quickTextareaRef.current?.focus();
+      } else if (!layer.startsWith('logo:') && layer !== 'signatures' && layer !== 'seal') {
+        quickInputRef.current?.focus();
+      }
+    });
+  };
+
+  const insertQuickToken = (token: string) => {
+    if (selectedLayer.startsWith('custom:')) {
+      const id = selectedLayer.slice(7);
+      const currentItem = (config.customTexts || []).find((c) => c.id === id);
+      if (!currentItem) return;
+      const el = quickTextareaRef.current;
+      if (el && typeof el.selectionStart === 'number') {
+        const start = el.selectionStart;
+        const end = el.selectionEnd ?? start;
+        const updated =
+          currentItem.text.slice(0, start) + token + currentItem.text.slice(end);
+        updateCustomTextBlock(id, { text: updated });
+        requestAnimationFrame(() => {
+          el.focus();
+          el.setSelectionRange(start + token.length, start + token.length);
+        });
+      } else {
+        updateCustomTextBlock(id, { text: `${currentItem.text} ${token}` });
+      }
+      return;
+    }
+
+    const el = quickTextareaRef.current;
+    const baseText = resolvedConfig.bodyText;
+    if (el && typeof el.selectionStart === 'number') {
+      const start = el.selectionStart;
+      const end = el.selectionEnd ?? start;
+      const updated = baseText.slice(0, start) + token + baseText.slice(end);
+      setConfig((prev) => ({ ...prev, bodyText: updated }));
+      requestAnimationFrame(() => {
+        el.focus();
+        el.setSelectionRange(start + token.length, start + token.length);
+      });
+    } else {
+      setConfig((prev) => ({ ...prev, bodyText: `${baseText} ${token}` }));
+    }
+  };
+
   const resetAllLayerPositions = () => {
     setConfig((prev) => {
       const nextLayers: NonNullable<CertificateConfig['layers']> = {};
@@ -612,7 +741,7 @@ export default function AdminCertificatePanel({
         y: Math.min(82, 68 + i * 6),
         width: 76,
       }));
-      return { ...prev, layers: nextLayers, customTexts: nextCustom };
+      return { ...prev, layers: nextLayers, customTexts: nextCustom, logoLayouts: {} };
     });
     showToast(
       lang === 'ku' ? 'شوێنی هەموو بەشەکان گەڕایەوە سەر دۆخی سەرەتایی' : 'All positions reset'
@@ -620,6 +749,10 @@ export default function AdminCertificatePanel({
   };
 
   const toggleLayerVisibility = (layer: string) => {
+    if (layer.startsWith('logo:')) {
+      toggleSingleLogoVisibility(layer.slice(5));
+      return;
+    }
     const currentlyVisible = getLayerPlacement(layer).visible;
     updateLayer(layer, { visible: !currentlyVisible });
     if (layer === 'seal') {
@@ -1007,10 +1140,56 @@ export default function AdminCertificatePanel({
   const selectedLayout = getLayerPlacement(selectedLayer);
   const selectedTextLayout = getLayerTextStyle(selectedLayer);
   const selectedLayerLabel = getLayerDisplayName(selectedLayer);
+  const selectedCustomItem = selectedLayer.startsWith('custom:')
+    ? (resolvedConfig.customTexts || []).find((c) => c.id === selectedLayer.slice(7))
+    : undefined;
+  const selectedLogoInfo = selectedLayer.startsWith('logo:')
+    ? (() => {
+        const logoId = selectedLayer.slice(5);
+        const idx = activeEffectiveLogos.findIndex((l) => l.id === logoId);
+        const pos = getEffectiveLogoPlacement(
+          logoId,
+          idx >= 0 ? idx : 0,
+          Math.max(1, activeEffectiveLogos.length),
+          resolvedConfig,
+          layouts.logos
+        );
+        return { logoId, ...pos };
+      })()
+    : undefined;
 
   return (
     <div className="space-y-6">
-      <style>{`@media print { @page { size: ${dim.cssSize}; margin: 0; } }`}</style>
+      <style>{`
+        @media print {
+          @page {
+            size: ${dim.cssSize};
+            margin: 0 !important;
+          }
+          html, body {
+            margin: 0 !important;
+            padding: 0 !important;
+            width: ${dim.mmWidth}mm !important;
+            height: auto !important;
+            min-height: 0 !important;
+            background: #ffffff !important;
+            overflow: visible !important;
+          }
+          .cert-print-page {
+            width: ${dim.mmWidth}mm !important;
+            height: ${(dim.mmHeight - 0.3).toFixed(1)}mm !important;
+            overflow: hidden !important;
+            position: relative !important;
+            box-sizing: border-box !important;
+            margin: 0 !important;
+            padding: 0 !important;
+          }
+          .cert-print-sheet-scaler {
+            transform: scale(0.996);
+            transform-origin: top left;
+          }
+        }
+      `}</style>
 
       {/* Studio Workspace */}
       <div className="print:hidden grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
@@ -1694,9 +1873,49 @@ export default function AdminCertificatePanel({
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() =>
-                          setConfig((prev) => ({ ...prev, contentLang: opt.id }))
-                        }
+                        onClick={() => {
+                          const kuP = getCertificateTextPreset('ku');
+                          const enP = getCertificateTextPreset('en');
+                          const tgt =
+                            opt.id === 'en'
+                              ? enP
+                              : opt.id === 'ku'
+                                ? kuP
+                                : lang === 'en'
+                                  ? enP
+                                  : kuP;
+                          const opp =
+                            opt.id === 'en' || (opt.id === 'auto' && lang === 'en') ? kuP : enP;
+                          setConfig((prev) => ({
+                            ...prev,
+                            contentLang: opt.id,
+                            direction:
+                              opt.id === 'en' ? 'ltr' : opt.id === 'ku' ? 'rtl' : prev.direction,
+                            titleText:
+                              prev.titleText === undefined || prev.titleText === opp.titleText
+                                ? tgt.titleText
+                                : prev.titleText,
+                            subtitleText:
+                              prev.subtitleText === undefined ||
+                              prev.subtitleText === opp.subtitleText
+                                ? tgt.subtitleText
+                                : prev.subtitleText,
+                            namePrefixText:
+                              prev.namePrefixText === undefined ||
+                              prev.namePrefixText === opp.namePrefixText
+                                ? tgt.namePrefixText
+                                : prev.namePrefixText,
+                            bodyText:
+                              prev.bodyText === undefined || prev.bodyText === opp.bodyText
+                                ? tgt.bodyText
+                                : prev.bodyText,
+                            footerNoteText:
+                              prev.footerNoteText === undefined ||
+                              prev.footerNoteText === opp.footerNoteText
+                                ? tgt.footerNoteText
+                                : prev.footerNoteText,
+                          }));
+                        }}
                         className={`rounded-xl border px-2.5 py-1.5 text-xs font-bold cursor-pointer transition ${
                           resolvedConfig.contentLang === opt.id
                             ? 'border-teal-600 bg-teal-700 text-white'
@@ -2009,7 +2228,11 @@ export default function AdminCertificatePanel({
                               ...prev,
                               bodyText:
                                 getCertificateTextPreset(
-                                  resolvedConfig.contentLang === 'en' ? 'en' : 'ku'
+                                  resolvedConfig.contentLang === 'en'
+                                    ? 'en'
+                                    : resolvedConfig.contentLang === 'ku'
+                                      ? 'ku'
+                                      : lang
                                 ).bodyText || '',
                             }))
                           }
@@ -2775,9 +2998,22 @@ export default function AdminCertificatePanel({
                 <div className="rounded-2xl border border-slate-200 p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-bold text-slate-800">
-                      {lang === 'ku' ? 'لۆگۆکانی سەر بڕوانامە' : 'Certificate Logos'}
+                      {lang === 'ku' ? 'لۆگۆکانی سەر بڕوانامە (جوڵاندنی سەربەخۆ)' : 'Certificate Logos (Free Individual Drag)'}
                     </h3>
                     <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setConfig((prev) => ({ ...prev, logoLayouts: {} }))}
+                        title={
+                          lang === 'ku'
+                            ? 'ڕێکخستنەوەی شوێنی هەموو لۆگۆکان'
+                            : 'Reset individual logo positions'
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>{lang === 'ku' ? 'ڕێکخستنەوە' : 'Reset'}</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => toggleLayerVisibility('logos')}
@@ -2885,7 +3121,7 @@ export default function AdminCertificatePanel({
                     </button>
                   </div>
 
-                  {/* Per-Logo Show / Hide & Remove Controls */}
+                  {/* Per-Logo Show / Hide, Select & Remove Controls */}
                   {(resolvedConfig.useCourseLogos ? course.logos || [] : resolvedConfig.logos || []).length > 0 && (
                     <div className="flex flex-wrap gap-2 pt-1">
                       {(resolvedConfig.useCourseLogos ? course.logos || [] : resolvedConfig.logos || []).map(
@@ -2893,6 +3129,7 @@ export default function AdminCertificatePanel({
                           const isHidden = resolvedConfig.useCourseLogos
                             ? (resolvedConfig.hiddenCourseLogoIds || []).includes(logo.id)
                             : logo.visible === false;
+                          const isSel = selectedLayer === `logo:${logo.id}`;
 
                           return (
                             <div
@@ -2900,15 +3137,28 @@ export default function AdminCertificatePanel({
                               className={`rounded-xl border p-2 flex items-center gap-2 ${
                                 isHidden
                                   ? 'border-rose-200 bg-rose-50/40 opacity-60'
-                                  : 'border-slate-200 bg-slate-50'
+                                  : isSel
+                                    ? 'border-teal-600 bg-teal-50/70 ring-1 ring-teal-500/30'
+                                    : 'border-slate-200 bg-slate-50'
                               }`}
                             >
-                              {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img
-                                src={logo.url}
-                                alt={logo.alt || `Logo ${idx + 1}`}
-                                className="h-9 w-auto max-w-[80px] object-contain"
-                              />
+                              <button
+                                type="button"
+                                onClick={() => setSelectedLayer(`logo:${logo.id}`)}
+                                title={
+                                  lang === 'ku'
+                                    ? 'هەڵبژاردنی ئەم لۆگۆیە بۆ گۆڕینی قەبارە و شوێن'
+                                    : 'Select logo to move/resize'
+                                }
+                                className="cursor-pointer"
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={logo.url}
+                                  alt={logo.alt || `Logo ${idx + 1}`}
+                                  className="h-9 w-auto max-w-[80px] object-contain"
+                                />
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => toggleSingleLogoVisibility(logo.id)}
@@ -3368,54 +3618,481 @@ export default function AdminCertificatePanel({
           </div>
         </div>
 
-        {/* RIGHT INTERACTIVE LIVE PREVIEW (Drag & Drop Directly on Canvas!) */}
+        {/* RIGHT INTERACTIVE LIVE PREVIEW (Borderless Drag & Direct Text/Logo Control!) */}
         <div className="xl:col-span-7 space-y-3">
-          {/* Active Selected Layer Quick Bar */}
-          <div className="rounded-2xl border border-slate-200 bg-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 flex-wrap">
-              <Move className="h-4 w-4 text-teal-600" />
-              <span className="font-bold text-slate-700">
-                {lang === 'ku'
-                  ? 'دەست بەسەر هەر تێکست و وێنەیەکدا بگرە و ڕابکێشە بۆ گۆڕینی شوێن • هەڵبژێردراو:'
-                  : 'Drag any text/logo directly to move • Selected:'}
-              </span>
-              <span className="rounded-lg bg-teal-50 border border-teal-200 px-2 py-0.5 font-bold text-teal-800">
-                {selectedLayerLabel}
-              </span>
-              <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-mono text-slate-600 tabular-nums" dir="ltr">
-                X:{selectedLayout.x}% Y:{selectedLayout.y}%
-              </span>
+          {/* Active Selected Layer Direct Control Bar */}
+          <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Move className="h-4 w-4 text-teal-600" />
+                <span className="font-bold text-slate-700">
+                  {lang === 'ku'
+                    ? 'کلیک و ڕاکێشان بۆ جوڵاندن (هەموو لۆگۆ و تێکستێک سەربەخۆیە) • هەڵبژێردراو:'
+                    : 'Drag any text or logo independently • Selected:'}
+                </span>
+                <span className="rounded-lg bg-teal-50 border border-teal-200 px-2 py-0.5 font-bold text-teal-800">
+                  {selectedLayerLabel}
+                </span>
+                <span
+                  className="rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-mono text-slate-600 tabular-nums"
+                  dir="ltr"
+                >
+                  X:{selectedLayout.x}% Y:{selectedLayout.y}%
+                  {selectedLogoInfo ? ` H:${selectedLogoInfo.heightPx}px` : ` W:${selectedLayout.width}%`}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => updateLayer(selectedLayer, { x: 50 })}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  title="Center X=50%"
+                >
+                  {lang === 'ku' ? 'ناوەڕاست' : 'Center'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPreviewBorders((v) => !v)}
+                  className={`rounded-lg border px-2 py-1 text-[11px] font-bold cursor-pointer ${
+                    showPreviewBorders
+                      ? 'border-teal-600 bg-teal-50 text-teal-800'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {lang === 'ku'
+                    ? showPreviewBorders
+                      ? 'بۆردەر: دیارە'
+                      : 'بۆردەر: لابراوە'
+                    : showPreviewBorders
+                      ? 'Outline: On'
+                      : 'Outline: Off'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuickControlOpen((v) => !v)}
+                  className={`rounded-lg border px-2 py-1 text-[11px] font-bold cursor-pointer ${
+                    quickControlOpen
+                      ? 'border-teal-600 bg-teal-700 text-white'
+                      : 'border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100'
+                  }`}
+                >
+                  {lang === 'ku' ? 'تەحەکوم بە تێکست' : 'Edit & Style'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleLayerVisibility(selectedLayer)}
+                  className="rounded-lg border border-slate-200 bg-slate-50 p-1 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  title="Hide / Show Selected"
+                >
+                  {selectedLayout.visible ? (
+                    <Eye className="h-3.5 w-3.5 text-teal-600" />
+                  ) : (
+                    <EyeOff className="h-3.5 w-3.5 text-rose-500" />
+                  )}
+                </button>
+              </div>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => updateLayer(selectedLayer, { x: 50 })}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
-                title="Center X=50%"
-              >
-                {lang === 'ku' ? 'ناوەڕاست' : 'Center'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setStudioTab('style')}
-                className="rounded-lg border border-teal-200 bg-teal-50 px-2 py-1 text-[11px] font-bold text-teal-800 hover:bg-teal-100 cursor-pointer"
-              >
-                {lang === 'ku' ? 'دەستکاری فۆنت/ستایل' : 'Edit Style'}
-              </button>
-              <button
-                type="button"
-                onClick={() => toggleLayerVisibility(selectedLayer)}
-                className="rounded-lg border border-slate-200 bg-slate-50 p-1 text-slate-600 hover:bg-slate-100 cursor-pointer"
-                title="Hide / Show Selected"
-              >
-                {selectedLayout.visible ? (
-                  <Eye className="h-3.5 w-3.5 text-teal-600" />
-                ) : (
-                  <EyeOff className="h-3.5 w-3.5 text-rose-500" />
+            {quickControlOpen && (
+              <div className="border-t border-slate-100 pt-3 space-y-3">
+                {selectedLogoInfo && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-slate-700">
+                        {lang === 'ku'
+                          ? `${selectedLayerLabel}: قەبارە و شوێنی سەربەخۆ`
+                          : `${selectedLayerLabel}: Independent Size & Position`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfig((prev) => {
+                            const nextMap = { ...(prev.logoLayouts || {}) };
+                            delete nextMap[selectedLogoInfo.logoId];
+                            return { ...prev, logoLayouts: nextMap };
+                          })
+                        }
+                        className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                      >
+                        {lang === 'ku' ? 'گەڕاندنەوەی ئەم لۆگۆیە' : 'Reset Logo'}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 text-[10px]">
+                      <div>
+                        <label className="flex justify-between font-bold text-slate-600">
+                          <span>{lang === 'ku' ? 'قەبارە (px)' : 'Size (px)'}</span>
+                          <span className="tabular-nums">{selectedLogoInfo.heightPx}px</span>
+                        </label>
+                        <input
+                          type="range"
+                          min={24}
+                          max={160}
+                          value={selectedLogoInfo.heightPx}
+                          onChange={(e) =>
+                            updateLayer(selectedLayer, { heightPx: Number(e.target.value) })
+                          }
+                          className="w-full accent-teal-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="flex justify-between font-bold text-slate-600">
+                          <span>{lang === 'ku' ? 'چەپ/ڕاست (X)' : 'Pos X'}</span>
+                          <span className="tabular-nums">{selectedLogoInfo.x}%</span>
+                        </label>
+                        <input
+                          type="range"
+                          min={2}
+                          max={98}
+                          step={0.5}
+                          value={selectedLogoInfo.x}
+                          onChange={(e) =>
+                            updateLayer(selectedLayer, { x: Number(e.target.value) })
+                          }
+                          className="w-full accent-teal-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="flex justify-between font-bold text-slate-600">
+                          <span>{lang === 'ku' ? 'سەر/خوار (Y)' : 'Pos Y'}</span>
+                          <span className="tabular-nums">{selectedLogoInfo.y}%</span>
+                        </label>
+                        <input
+                          type="range"
+                          min={2}
+                          max={98}
+                          step={0.5}
+                          value={selectedLogoInfo.y}
+                          onChange={(e) =>
+                            updateLayer(selectedLayer, { y: Number(e.target.value) })
+                          }
+                          className="w-full accent-teal-600"
+                        />
+                      </div>
+                    </div>
+                  </div>
                 )}
-              </button>
-            </div>
+
+                {selectedLayer === 'body' && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-slate-700">
+                        {lang === 'ku'
+                          ? 'دەقی ناوەڕۆک (Enter و Space و گۆڕانکاری ڕاستەوخۆ):'
+                          : 'Body Text (edit directly):'}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              bodyText:
+                                getCertificateTextPreset(
+                                  resolvedConfig.contentLang === 'en'
+                                    ? 'en'
+                                    : resolvedConfig.contentLang === 'ku'
+                                      ? 'ku'
+                                      : lang
+                                ).bodyText || '',
+                            }))
+                          }
+                          className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                        >
+                          {lang === 'ku' ? 'بنەڕەت' : 'Default'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfig((prev) => ({ ...prev, bodyText: '' }))}
+                          className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                        >
+                          {lang === 'ku' ? 'لابردنی دەق' : 'Clear'}
+                        </button>
+                      </div>
+                    </div>
+                    <textarea
+                      ref={quickTextareaRef}
+                      rows={3}
+                      value={resolvedConfig.bodyText}
+                      onChange={(e) =>
+                        setConfig((prev) => ({ ...prev, bodyText: e.target.value }))
+                      }
+                      className="w-full rounded-xl border border-slate-300 bg-slate-50/50 px-3 py-2 text-xs leading-relaxed focus:border-teal-600 focus:bg-white focus:outline-none"
+                    />
+                    <div className="flex flex-wrap gap-1">
+                      {CERTIFICATE_VARIABLE_TOKENS.slice(0, 9).map((item) => (
+                        <button
+                          key={item.token}
+                          type="button"
+                          onClick={() => insertQuickToken(item.token)}
+                          className="inline-flex items-center gap-0.5 rounded-lg border border-teal-200 bg-teal-50/60 px-2 py-0.5 text-[10px] font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
+                          title={item.token}
+                        >
+                          <Plus className="h-2.5 w-2.5" />
+                          <span>{lang === 'ku' ? item.labelKu : item.labelEn}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {selectedCustomItem && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-slate-700">
+                        {selectedLayerLabel}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => removeCustomTextBlock(selectedCustomItem.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>{lang === 'ku' ? 'سڕینەوە' : 'Remove'}</span>
+                      </button>
+                    </div>
+                    <textarea
+                      ref={quickTextareaRef}
+                      rows={2}
+                      value={selectedCustomItem.text}
+                      onChange={(e) =>
+                        updateCustomTextBlock(selectedCustomItem.id, { text: e.target.value })
+                      }
+                      className="w-full rounded-xl border border-slate-300 bg-slate-50/50 px-3 py-2 text-xs leading-relaxed focus:border-teal-600 focus:bg-white focus:outline-none"
+                    />
+                    <div className="flex flex-wrap gap-1">
+                      {CERTIFICATE_VARIABLE_TOKENS.slice(0, 9).map((item) => (
+                        <button
+                          key={item.token}
+                          type="button"
+                          onClick={() => insertQuickToken(item.token)}
+                          className="inline-flex items-center gap-0.5 rounded-lg border border-teal-200 bg-teal-50/60 px-2 py-0.5 text-[10px] font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
+                          title={item.token}
+                        >
+                          <Plus className="h-2.5 w-2.5" />
+                          <span>{lang === 'ku' ? item.labelKu : item.labelEn}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {(selectedLayer === 'org' ||
+                  selectedLayer === 'title' ||
+                  selectedLayer === 'subtitle' ||
+                  selectedLayer === 'footer') && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-slate-700">
+                        {selectedLayerLabel}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (selectedLayer === 'org') setConfig((p) => ({ ...p, orgText: '' }));
+                          if (selectedLayer === 'title') setConfig((p) => ({ ...p, titleText: '' }));
+                          if (selectedLayer === 'subtitle')
+                            setConfig((p) => ({ ...p, subtitleText: '' }));
+                          if (selectedLayer === 'footer')
+                            setConfig((p) => ({ ...p, footerNoteText: '' }));
+                        }}
+                        className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                      >
+                        {lang === 'ku' ? 'لابردنی دەق' : 'Clear'}
+                      </button>
+                    </div>
+                    <input
+                      ref={quickInputRef}
+                      type="text"
+                      value={
+                        selectedLayer === 'org'
+                          ? resolvedConfig.orgText
+                          : selectedLayer === 'title'
+                            ? resolvedConfig.titleText
+                            : selectedLayer === 'subtitle'
+                              ? resolvedConfig.subtitleText
+                              : resolvedConfig.footerNoteText
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (selectedLayer === 'org') setConfig((p) => ({ ...p, orgText: val }));
+                        if (selectedLayer === 'title') setConfig((p) => ({ ...p, titleText: val }));
+                        if (selectedLayer === 'subtitle')
+                          setConfig((p) => ({ ...p, subtitleText: val }));
+                        if (selectedLayer === 'footer')
+                          setConfig((p) => ({ ...p, footerNoteText: val }));
+                      }}
+                      className="w-full rounded-xl border border-slate-300 bg-slate-50/50 px-3 py-1.5 text-xs focus:border-teal-600 focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                {selectedLayer === 'name' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                        {lang === 'ku' ? 'پێشگری ناو (وەک: بەڕێز /)' : 'Name Prefix'}
+                      </label>
+                      <input
+                        ref={quickInputRef}
+                        type="text"
+                        value={resolvedConfig.namePrefixText}
+                        onChange={(e) =>
+                          setConfig((p) => ({ ...p, namePrefixText: e.target.value }))
+                        }
+                        className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                        {lang === 'ku' ? 'ناوی تاقیکردنەوە (پێشبینین)' : 'Sample Name Override'}
+                      </label>
+                      <input
+                        type="text"
+                        value={customPreviewName}
+                        onChange={(e) => {
+                          setCustomPreviewName(e.target.value);
+                          setPreviewEmployeeId('__sample__');
+                        }}
+                        placeholder={previewVars.name}
+                        className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {selectedLayer === 'serial' && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <div className="flex items-center justify-between mb-0.5">
+                        <label className="text-[10px] font-bold text-slate-600">
+                          {lang === 'ku' ? 'بەرواری دەرچوون' : 'Issue Date'}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfig((p) => ({ ...p, showIssueDate: !resolvedConfig.showIssueDate }))
+                          }
+                          className="cursor-pointer"
+                        >
+                          {resolvedConfig.showIssueDate ? (
+                            <Eye className="h-3 w-3 text-teal-600" />
+                          ) : (
+                            <EyeOff className="h-3 w-3 text-rose-500" />
+                          )}
+                        </button>
+                      </div>
+                      <input
+                        ref={quickInputRef}
+                        type="text"
+                        dir="ltr"
+                        value={resolvedConfig.issueDateText}
+                        onChange={(e) =>
+                          setConfig((p) => ({ ...p, issueDateText: e.target.value }))
+                        }
+                        className="w-full rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-0.5">
+                        <label className="text-[10px] font-bold text-slate-600">
+                          {lang === 'ku' ? 'ژمارەی زنجیرەیی' : 'Serial Format'}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfig((p) => ({
+                              ...p,
+                              showSerialCode: !resolvedConfig.showSerialCode,
+                            }))
+                          }
+                          className="cursor-pointer"
+                        >
+                          {resolvedConfig.showSerialCode ? (
+                            <Eye className="h-3 w-3 text-teal-600" />
+                          ) : (
+                            <EyeOff className="h-3 w-3 text-rose-500" />
+                          )}
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={resolvedConfig.serialFormat}
+                        onChange={(e) =>
+                          setConfig((p) => ({ ...p, serialFormat: e.target.value }))
+                        }
+                        className="w-full rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {selectedTextLayout && (
+                  <InlineTextStyleStrip
+                    lang={lang}
+                    styleValue={selectedTextLayout}
+                    onChange={(patch) => updateLayer(selectedLayer, patch)}
+                  />
+                )}
+
+                {!selectedLogoInfo && (
+                  <div className="grid grid-cols-3 gap-2 pt-1 text-[10px]">
+                    <div>
+                      <label className="flex justify-between font-bold text-slate-600">
+                        <span>{lang === 'ku' ? 'پانی تێکست (%)' : 'Width (%)'}</span>
+                        <span className="tabular-nums">{selectedLayout.width}%</span>
+                      </label>
+                      <input
+                        type="range"
+                        min={16}
+                        max={96}
+                        step={1}
+                        value={selectedLayout.width}
+                        onChange={(e) =>
+                          updateLayer(selectedLayer, { width: Number(e.target.value) })
+                        }
+                        className="w-full accent-teal-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="flex justify-between font-bold text-slate-600">
+                        <span>{lang === 'ku' ? 'چەپ/ڕاست (X)' : 'Pos X'}</span>
+                        <span className="tabular-nums">{selectedLayout.x}%</span>
+                      </label>
+                      <input
+                        type="range"
+                        min={4}
+                        max={96}
+                        step={0.5}
+                        value={selectedLayout.x}
+                        onChange={(e) =>
+                          updateLayer(selectedLayer, { x: Number(e.target.value) })
+                        }
+                        className="w-full accent-teal-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="flex justify-between font-bold text-slate-600">
+                        <span>{lang === 'ku' ? 'سەر/خوار (Y)' : 'Pos Y'}</span>
+                        <span className="tabular-nums">{selectedLayout.y}%</span>
+                      </label>
+                      <input
+                        type="range"
+                        min={4}
+                        max={96}
+                        step={0.5}
+                        value={selectedLayout.y}
+                        onChange={(e) =>
+                          updateLayer(selectedLayer, { y: Number(e.target.value) })
+                        }
+                        className="w-full accent-teal-600"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div
@@ -3443,7 +4120,9 @@ export default function AdminCertificatePanel({
                   interactive
                   selectedLayer={selectedLayer}
                   showCenterGuide={snapCenterActive}
+                  showSelectionGuides={showPreviewBorders}
                   onLayerPointerDown={handleLayerPointerDown}
+                  onLayerDoubleClick={handleLayerDoubleClick}
                 />
               </div>
             </div>
@@ -3451,21 +4130,24 @@ export default function AdminCertificatePanel({
         </div>
       </div>
 
-      {/* PRINTABLE PAGES */}
-      <div className="hidden print:block" dir="ltr">
+      {/* PRINTABLE PAGES — Guaranteed 1 Certificate = Exact 1 A4/A5/Letter Page */}
+      <div className="hidden print:block print:m-0 print:p-0" dir="ltr">
         {printVarsList.map((itemVars, idx) => (
           <div
             key={`${itemVars.name}-${idx}`}
+            className="cert-print-page"
             style={{
               breakAfter: idx < printVarsList.length - 1 ? 'page' : 'auto',
               pageBreakAfter: idx < printVarsList.length - 1 ? 'always' : 'auto',
             }}
           >
-            <CertificateSheet
-              config={resolvedConfig}
-              courseLogos={course.logos || []}
-              vars={itemVars}
-            />
+            <div className="cert-print-sheet-scaler">
+              <CertificateSheet
+                config={resolvedConfig}
+                courseLogos={course.logos || []}
+                vars={itemVars}
+              />
+            </div>
           </div>
         ))}
       </div>

@@ -292,6 +292,33 @@ export function sanitizeCertificateConfig(raw: unknown): CertificateConfig {
     out.layers = cleanLayers;
   }
 
+  if (rec.logoLayouts && typeof rec.logoLayouts === 'object') {
+    const rawLogoLayouts = rec.logoLayouts as Record<string, unknown>;
+    const cleanLogoLayouts: NonNullable<CertificateConfig['logoLayouts']> = {};
+    let count = 0;
+    for (const [rawKey, rawVal] of Object.entries(rawLogoLayouts)) {
+      if (count >= 10 || !rawVal || typeof rawVal !== 'object') continue;
+      const key = String(rawKey).trim().slice(0, 80);
+      if (!key) continue;
+      const obj = rawVal as Record<string, unknown>;
+      const entry: NonNullable<CertificateConfig['logoLayouts']>[string] = {};
+      if (typeof obj.x === 'number' && Number.isFinite(obj.x)) {
+        entry.x = Math.min(98, Math.max(2, obj.x));
+      }
+      if (typeof obj.y === 'number' && Number.isFinite(obj.y)) {
+        entry.y = Math.min(98, Math.max(2, obj.y));
+      }
+      if (typeof obj.heightPx === 'number' && Number.isFinite(obj.heightPx)) {
+        entry.heightPx = Math.min(180, Math.max(20, obj.heightPx));
+      }
+      if (Object.keys(entry).length > 0) {
+        cleanLogoLayouts[key] = entry;
+        count += 1;
+      }
+    }
+    out.logoLayouts = cleanLogoLayouts;
+  }
+
   if (Array.isArray(rec.customTexts)) {
     const texts: CertificateCustomTextItem[] = [];
     for (let i = 0; i < rec.customTexts.length && texts.length < 12; i += 1) {
