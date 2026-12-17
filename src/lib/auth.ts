@@ -21,6 +21,17 @@ export interface AdminSessionPayload {
 function getSigningSecret(): string {
   const secret = process.env.AUTH_SECRET;
   if (secret && secret.length >= 16) return secret;
+
+  const fallbackSeed =
+    process.env.SUPABASE_JWT_SECRET ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.POSTGRES_PASSWORD;
+  if (fallbackSeed) {
+    return createHmac('sha256', 'ta-admin-session-key-v1')
+      .update(fallbackSeed)
+      .digest('hex');
+  }
+
   if (process.env.NODE_ENV !== 'production') {
     return 'dev-only-fallback-secret-change-in-prod';
   }

@@ -8,6 +8,7 @@ import {
   verifyPlaintextSecret,
 } from '@/lib/auth';
 import { getPool } from '@/lib/db';
+import { ensureSchemaReady, isUndefinedTableError } from '@/lib/ensure-schema';
 
 function attachAdminCookie(response: NextResponse, token: string) {
   response.cookies.set(ADMIN_COOKIE_NAME, token, {
@@ -23,39 +24,52 @@ function normalizeUsername(raw: string): string {
   return raw.trim().toLowerCase().replace(/\s+/g, '');
 }
 
+async function readSessionState() {
+  const pool = getPool();
+  const [session, dbRes, usersRes] = await Promise.all([
+    getAdminSession(),
+    pool.query(
+      `SELECT admin_name, organization_name_ku, organization_name_en FROM public.admin_settings WHERE id = 1`
+    ),
+    pool.query(`SELECT count(*)::int AS cnt FROM public.admin_users WHERE is_active = true`),
+  ]);
+
+  const row = dbRes.rows[0];
+  const userCount = Number(usersRes.rows[0]?.cnt ?? 0);
+  const envPasswordManaged = Boolean(process.env.ADMIN_PASSWORD);
+  const setupRequired = !row && userCount === 0 && !envPasswordManaged;
+
+  return {
+    authenticated: Boolean(session),
+    setupRequired,
+    envPasswordManaged,
+    adminName: session?.name || (row ? String(row.admin_name) : 'Admin'),
+    username: session?.username || '',
+    role: session?.role || 'admin',
+    organizationNameKu: row
+      ? String(row.organization_name_ku)
+      : 'سیستەمی تۆمارکردنی ئامادەبووانی خول',
+    organizationNameEn: row
+      ? String(row.organization_name_en)
+      : 'Training Attendance System',
+  };
+}
+
 export async function GET() {
   await connection();
   try {
-    const pool = getPool();
-    const [session, dbRes, usersRes] = await Promise.all([
-      getAdminSession(),
-      pool.query(
-        `SELECT admin_name, organization_name_ku, organization_name_en FROM public.admin_settings WHERE id = 1`
-      ),
-      pool.query(`SELECT count(*)::int AS cnt FROM public.admin_users WHERE is_active = true`),
-    ]);
-
-    const row = dbRes.rows[0];
-    const userCount = Number(usersRes.rows[0]?.cnt ?? 0);
-    const envPasswordManaged = Boolean(process.env.ADMIN_PASSWORD);
-    const setupRequired = !row && userCount === 0 && !envPasswordManaged;
-
-    return NextResponse.json({
-      authenticated: Boolean(session),
-      setupRequired,
-      envPasswordManaged,
-      adminName: session?.name || (row ? String(row.admin_name) : 'Admin'),
-      username: session?.username || '',
-      role: session?.role || 'admin',
-      organizationNameKu: row
-        ? String(row.organization_name_ku)
-        : 'سیستەمی تۆمارکردنی ئامادەبووانی خول',
-      organizationNameEn: row
-        ? String(row.organization_name_en)
-        : 'Training Attendance System',
-    });
+    return NextResponse.json(await readSessionState());
   } catch (error) {
-    console.error('Admin session GET failed:', error);
+    if (isUndefinedTableError(error)) {
+      try {
+        await ensureSchemaReady();
+        return NextResponse.json(await readSessionState());
+      } catch (retryError) {
+        console.error('Admin session GET auto-init failed:', retryError);
+      }
+    } else {
+      console.error('Admin session GET failed:', error);
+    }
     return NextResponse.json({ error: 'Server error' }, { status: 500 });
   }
 }

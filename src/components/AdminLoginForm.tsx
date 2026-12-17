@@ -63,6 +63,7 @@ export default function AdminLoginForm() {
     async function checkSession() {
       try {
         const res = await fetch('/api/admin/session', { cache: 'no-store' });
+        if (!res.ok) return;
         const json = (await res.json()) as SessionInfo;
         if (!active) return;
         if (json.authenticated) {

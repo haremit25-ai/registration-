@@ -148,6 +148,10 @@ export default function CheckInExperience({
       try {
         const qs = initialSlug ? `?slug=${encodeURIComponent(initialSlug)}` : '';
         const res = await fetch(`/api/courses/public${qs}`, { cache: 'no-store' });
+        if (!res.ok) {
+          if (active) setData(null);
+          return;
+        }
         const json = (await res.json()) as PublicDataPayload;
         if (!active) return;
         setData(json);
@@ -388,8 +392,8 @@ export default function CheckInExperience({
   const course = data?.course;
   const orgName =
     lang === 'ku'
-      ? data?.organization.organizationNameKu || dict.brandTitle
-      : data?.organization.organizationNameEn || dict.brandTitle;
+      ? data?.organization?.organizationNameKu || dict.brandTitle
+      : data?.organization?.organizationNameEn || dict.brandTitle;
 
   return (
     <div
