@@ -29,6 +29,7 @@ import {
   Lock,
   LogOut,
   MapPin,
+  Pencil,
   Plus,
   Power,
   Printer,
@@ -58,6 +59,7 @@ import type {
   CourseLogoItem,
   CourseRecord,
   CourseSessionAdmin,
+  DepartmentItem,
   InfoBoxIconName,
   Lang,
 } from '@/lib/types';
@@ -144,7 +146,9 @@ export default function AdminDashboard() {
   const [ncTitleKu, setNcTitleKu] = useState('');
   const [ncTitleEn, setNcTitleEn] = useState('');
   const [ncLocationKu, setNcLocationKu] = useState('هۆڵی سەرەکی کۆنفرانس');
+  const [ncLocationEn, setNcLocationEn] = useState('');
   const [ncInstructor, setNcInstructor] = useState('');
+  const [ncInstructorEn, setNcInstructorEn] = useState('');
   const [ncStartDate, setNcStartDate] = useState('');
   const [ncDaysCount, setNcDaysCount] = useState(3);
   const [ncStartTime, setNcStartTime] = useState('09:00');
@@ -182,9 +186,13 @@ export default function AdminDashboard() {
   const [addingAdminUser, setAddingAdminUser] = useState(false);
 
   // Departments management
-  const [departmentsList, setDepartmentsList] = useState<Array<{ id: string; name: string }>>([]);
+  const [departmentsList, setDepartmentsList] = useState<DepartmentItem[]>([]);
   const [newDeptName, setNewDeptName] = useState('');
+  const [newDeptNameEn, setNewDeptNameEn] = useState('');
   const [savingDept, setSavingDept] = useState(false);
+  const [editingDeptId, setEditingDeptId] = useState<string | null>(null);
+  const [editingDeptNameEn, setEditingDeptNameEn] = useState('');
+  const [updatingDeptId, setUpdatingDeptId] = useState<string | null>(null);
 
   // Vercel domain & hero branding draft helpers
   const [siteUrlDraft, setSiteUrlDraft] = useState('');
@@ -334,7 +342,7 @@ export default function AdminDashboard() {
         }
         if (deptsRes.ok && active) {
           const deptsJson = (await deptsRes.json()) as {
-            departments: Array<{ id: string; name: string }>;
+            departments: DepartmentItem[];
           };
           setDepartmentsList(deptsJson.departments || []);
         }
@@ -863,20 +871,24 @@ export default function AdminDashboard() {
   const handleAddDepartment = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = newDeptName.trim();
+    const trimmedEn = newDeptNameEn.trim();
     if (trimmed.length < 2) return;
     setSavingDept(true);
     try {
       const res = await fetch('/api/admin/departments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: trimmed }),
+        body: JSON.stringify({
+          name: trimmed,
+          nameEn: trimmedEn || undefined,
+        }),
       });
       if (res.status === 401) {
         router.replace('/admin/login');
         return;
       }
       const json = (await res.json()) as {
-        department?: { id: string; name: string };
+        department?: DepartmentItem;
         created?: boolean;
         error?: string;
       };
@@ -890,11 +902,12 @@ export default function AdminDashboard() {
       if (json.department) {
         setDepartmentsList((prev) =>
           prev.some((d) => d.id === json.department!.id)
-            ? prev
+            ? prev.map((d) => (d.id === json.department!.id ? json.department! : d))
             : [...prev, json.department!]
         );
       }
       setNewDeptName('');
+      setNewDeptNameEn('');
       showToast(
         json.created === false
           ? lang === 'ku'
@@ -913,6 +926,52 @@ export default function AdminDashboard() {
       }
     } finally {
       setSavingDept(false);
+    }
+  };
+
+  const handleUpdateDepartmentEn = async (dept: DepartmentItem) => {
+    setUpdatingDeptId(dept.id);
+    try {
+      const res = await fetch('/api/admin/departments', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: dept.id,
+          nameEn: editingDeptNameEn.trim(),
+        }),
+      });
+      if (res.status === 401) {
+        router.replace('/admin/login');
+        return;
+      }
+      const json = (await res.json()) as {
+        department?: DepartmentItem;
+        error?: string;
+      };
+      if (!res.ok) {
+        showToast(
+          json.error ||
+            (lang === 'ku' ? 'نوێکردنەوەی ناوی ئینگلیزی سەرکەوتوو نەبوو' : 'Failed to update English name')
+        );
+        return;
+      }
+      if (json.department) {
+        setDepartmentsList((prev) =>
+          prev.map((d) => (d.id === json.department!.id ? json.department! : d))
+        );
+      }
+      setEditingDeptId(null);
+      setEditingDeptNameEn('');
+      showToast(dict.savedSuccess);
+      try {
+        const bc = new BroadcastChannel('ta_attendance_sync');
+        bc.postMessage({ type: 'course_updated' });
+        bc.close();
+      } catch {
+        // ignore
+      }
+    } finally {
+      setUpdatingDeptId(null);
     }
   };
 
@@ -1187,6 +1246,7 @@ export default function AdminDashboard() {
           locationKu: draftCourse.location_ku,
           locationEn: draftCourse.location_en,
           instructorName: draftCourse.instructor_name,
+          instructorNameEn: draftCourse.instructor_name_en,
           gracePeriodMinutes: draftCourse.grace_period_minutes,
           earlyCheckinMinutes: draftCourse.early_checkin_minutes,
           enforceTimeWindow: draftCourse.enforce_time_window,
@@ -1280,7 +1340,9 @@ export default function AdminDashboard() {
           titleKu: ncTitleKu,
           titleEn: ncTitleEn,
           locationKu: ncLocationKu,
+          locationEn: ncLocationEn.trim() || undefined,
           instructorName: ncInstructor,
+          instructorNameEn: ncInstructorEn.trim() || undefined,
           gracePeriodMinutes: ncGrace,
           earlyCheckinMinutes: 60,
           enforceTimeWindow: false,
@@ -1294,6 +1356,8 @@ export default function AdminDashboard() {
         setShowNewCourseModal(false);
         setNcTitleKu('');
         setNcTitleEn('');
+        setNcLocationEn('');
+        setNcInstructorEn('');
         showToast(dict.savedSuccess);
         await fetchCoursesAndAttendance(json.course.id);
       }
@@ -2091,10 +2155,13 @@ export default function AdminDashboard() {
             key={selectedCourseBundle.course.id}
             lang={lang}
             orgDisplay={orgDisplay}
+            organizationNameKu={sessionState.organizationNameKu}
+            organizationNameEn={sessionState.organizationNameEn}
             course={selectedCourseBundle.course}
             sessions={attendanceSessions}
             matrixRows={matrixRows}
             departments={departments}
+            departmentItems={departmentsList}
             showToast={showToast}
             onCourseUpdated={(updatedCourse) => {
               setCourses((prev) =>
@@ -2377,18 +2444,30 @@ export default function AdminDashboard() {
                 </div>
 
                 {(selectedCourseBundle.course.location_ku ||
-                  selectedCourseBundle.course.instructor_name) && (
+                  selectedCourseBundle.course.location_en ||
+                  selectedCourseBundle.course.instructor_name ||
+                  selectedCourseBundle.course.instructor_name_en) && (
                   <div className="flex flex-wrap items-center justify-center gap-6 text-xs text-slate-600 pt-2">
-                    {selectedCourseBundle.course.location_ku && (
+                    {(selectedCourseBundle.course.location_ku ||
+                      selectedCourseBundle.course.location_en) && (
                       <span className="inline-flex items-center gap-1.5 font-semibold">
                         <MapPin className="h-4 w-4 text-teal-600" />
-                        {selectedCourseBundle.course.location_ku}
+                        {lang === 'ku'
+                          ? selectedCourseBundle.course.location_ku ||
+                            selectedCourseBundle.course.location_en
+                          : selectedCourseBundle.course.location_en ||
+                            selectedCourseBundle.course.location_ku}
                       </span>
                     )}
-                    {selectedCourseBundle.course.instructor_name && (
+                    {(selectedCourseBundle.course.instructor_name ||
+                      selectedCourseBundle.course.instructor_name_en) && (
                       <span className="inline-flex items-center gap-1.5 font-semibold">
                         <UserCheck className="h-4 w-4 text-teal-600" />
-                        {selectedCourseBundle.course.instructor_name}
+                        {lang === 'ku'
+                          ? selectedCourseBundle.course.instructor_name ||
+                            selectedCourseBundle.course.instructor_name_en
+                          : selectedCourseBundle.course.instructor_name_en ||
+                            selectedCourseBundle.course.instructor_name}
                       </span>
                     )}
                   </div>
@@ -2452,7 +2531,7 @@ export default function AdminDashboard() {
                   />
                 </div>
 
-                <div className="sm:col-span-2">
+                <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     {lang === 'ku' ? 'وەسفی خول (کوردی)' : 'Description (Kurdish)'}
                   </label>
@@ -2464,16 +2543,33 @@ export default function AdminDashboard() {
                     }
                     className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm leading-relaxed"
                   />
-                  <p className="mt-1 text-[11px] text-slate-500">
-                    {lang === 'ku'
-                      ? 'دەتوانیت Enter بۆ دێڕی نوێ و Space بۆ بۆشایی بەکاربهێنیت — ڕێک وەک خۆی لای کارمەند دەردەکەوێت.'
-                      : 'Enter line breaks and multiple spaces are preserved exactly on the employee form.'}
-                  </p>
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    {dict.locationLabel} (کوردی)
+                    {lang === 'ku' ? 'وەسفی خول (English)' : 'Description (English)'}
+                  </label>
+                  <textarea
+                    rows={4}
+                    dir="ltr"
+                    value={draftCourse.description_en || ''}
+                    onChange={(e) =>
+                      setDraftCourse({ ...draftCourse, description_en: e.target.value })
+                    }
+                    placeholder="Optional English course description..."
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm leading-relaxed"
+                  />
+                </div>
+
+                <p className="sm:col-span-2 -mt-2 text-[11px] text-slate-500">
+                  {lang === 'ku'
+                    ? 'دەتوانیت Enter بۆ دێڕی نوێ و Space بۆ بۆشایی بەکاربهێنیت — ڕێک وەک خۆی لای کارمەند دەردەکەوێت.'
+                    : 'Enter line breaks and multiple spaces are preserved exactly on the employee form.'}
+                </p>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    {dict.locationLabel} ({lang === 'ku' ? 'کوردی' : 'Kurdish'})
                   </label>
                   <input
                     type="text"
@@ -2487,7 +2583,23 @@ export default function AdminDashboard() {
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    {dict.instructorLabel}
+                    {dict.locationLabel} (English)
+                  </label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={draftCourse.location_en || ''}
+                    onChange={(e) =>
+                      setDraftCourse({ ...draftCourse, location_en: e.target.value })
+                    }
+                    placeholder="e.g. Main Conference Hall"
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    {dict.instructorLabel} ({lang === 'ku' ? 'کوردی' : 'Kurdish'})
                   </label>
                   <input
                     type="text"
@@ -2495,6 +2607,22 @@ export default function AdminDashboard() {
                     onChange={(e) =>
                       setDraftCourse({ ...draftCourse, instructor_name: e.target.value })
                     }
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    {dict.instructorLabel} (English)
+                  </label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={draftCourse.instructor_name_en || ''}
+                    onChange={(e) =>
+                      setDraftCourse({ ...draftCourse, instructor_name_en: e.target.value })
+                    }
+                    placeholder="e.g. Specialist Training Team"
                     className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
                   />
                 </div>
@@ -3160,7 +3288,10 @@ export default function AdminDashboard() {
                 </p>
               </div>
 
-              <form onSubmit={handleAddDepartment} className="flex flex-col sm:flex-row gap-2">
+              <form
+                onSubmit={handleAddDepartment}
+                className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2"
+              >
                 <input
                   type="text"
                   required
@@ -3170,10 +3301,23 @@ export default function AdminDashboard() {
                   onChange={(e) => setNewDeptName(e.target.value)}
                   placeholder={
                     lang === 'ku'
-                      ? 'ناوی بەشی نوێ بنووسە (نموونە: بەشی فریاکەوتن / ER)'
-                      : 'Enter new department name'
+                      ? 'ناوی بەش (کوردی) — نموونە: بەشی فریاکەوتن'
+                      : 'Department name (Kurdish / Primary)'
                   }
-                  className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-teal-600 focus:outline-none"
+                  className="rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-teal-600 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  maxLength={120}
+                  dir="ltr"
+                  value={newDeptNameEn}
+                  onChange={(e) => setNewDeptNameEn(e.target.value)}
+                  placeholder={
+                    lang === 'ku'
+                      ? 'ناوی بەش (English) — نموونە: Emergency (ER)'
+                      : 'Department name (English, optional)'
+                  }
+                  className="rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-teal-600 focus:outline-none"
                 />
                 <button
                   type="submit"
@@ -3190,22 +3334,86 @@ export default function AdminDashboard() {
               </form>
 
               <div className="flex flex-wrap gap-2 pt-1">
-                {departmentsList.map((dept) => (
-                  <div
-                    key={dept.id}
-                    className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
-                  >
-                    <span>{dept.name}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteDepartment(dept.id, dept.name)}
-                      title={lang === 'ku' ? 'لابردنی بەش' : 'Remove department'}
-                      className="text-rose-500 hover:text-rose-700 p-0.5 rounded cursor-pointer"
+                {departmentsList.map((dept) => {
+                  const isEditing = editingDeptId === dept.id;
+                  return (
+                    <div
+                      key={dept.id}
+                      className="inline-flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
+                      <div className="flex flex-col">
+                        <span>{dept.name}</span>
+                        {!isEditing && dept.name_en && (
+                          <span className="text-[11px] font-medium text-teal-700" dir="ltr">
+                            {dept.name_en}
+                          </span>
+                        )}
+                      </div>
+                      {isEditing ? (
+                        <div className="inline-flex items-center gap-1">
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={editingDeptNameEn}
+                            onChange={(e) => setEditingDeptNameEn(e.target.value)}
+                            placeholder="English name..."
+                            className="w-40 rounded-lg border border-teal-400 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            disabled={updatingDeptId === dept.id}
+                            onClick={() => void handleUpdateDepartmentEn(dept)}
+                            title={lang === 'ku' ? 'پاشەکەوتکردن' : 'Save English name'}
+                            className="rounded-md bg-teal-600 p-1 text-white hover:bg-teal-700 cursor-pointer disabled:opacity-60"
+                          >
+                            {updatingDeptId === dept.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Check className="h-3 w-3" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingDeptId(null);
+                              setEditingDeptNameEn('');
+                            }}
+                            title={lang === 'ku' ? 'پاشگەزبوونەوە' : 'Cancel'}
+                            className="rounded-md p-1 text-slate-500 hover:bg-slate-200 cursor-pointer"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingDeptId(dept.id);
+                              setEditingDeptNameEn(dept.name_en || '');
+                            }}
+                            title={
+                              lang === 'ku'
+                                ? 'دەستکاریکردنی ناوی ئینگلیزی بەش'
+                                : 'Edit English department name'
+                            }
+                            className="text-slate-500 hover:text-teal-700 p-0.5 rounded cursor-pointer"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteDepartment(dept.id, dept.name)}
+                            title={lang === 'ku' ? 'لابردنی بەش' : 'Remove department'}
+                            className="text-rose-500 hover:text-rose-700 p-0.5 rounded cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
                 {departmentsList.length === 0 && (
                   <p className="text-xs text-slate-400">
                     {lang === 'ku' ? 'هیچ بەشێک تۆمار نەکراوە.' : 'No departments configured.'}
@@ -3433,7 +3641,7 @@ export default function AdminDashboard() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    {dict.locationLabel}
+                    {dict.locationLabel} ({lang === 'ku' ? 'کوردی' : 'Kurdish'})
                   </label>
                   <input
                     type="text"
@@ -3444,12 +3652,38 @@ export default function AdminDashboard() {
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    {dict.instructorLabel}
+                    {dict.locationLabel} (English)
+                  </label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={ncLocationEn}
+                    onChange={(e) => setNcLocationEn(e.target.value)}
+                    placeholder="e.g. Conference Hall"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    {dict.instructorLabel} ({lang === 'ku' ? 'کوردی' : 'Kurdish'})
                   </label>
                   <input
                     type="text"
                     value={ncInstructor}
                     onChange={(e) => setNcInstructor(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    {dict.instructorLabel} (English)
+                  </label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={ncInstructorEn}
+                    onChange={(e) => setNcInstructorEn(e.target.value)}
+                    placeholder="e.g. Training Team"
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>

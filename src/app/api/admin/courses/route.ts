@@ -53,6 +53,7 @@ export async function POST(request: NextRequest) {
       locationKu?: string;
       locationEn?: string;
       instructorName?: string;
+      instructorNameEn?: string;
       gracePeriodMinutes?: number;
       earlyCheckinMinutes?: number;
       enforceTimeWindow?: boolean;
@@ -87,6 +88,7 @@ export async function POST(request: NextRequest) {
       locationKu: body.locationKu,
       locationEn: body.locationEn,
       instructorName: body.instructorName,
+      instructorNameEn: body.instructorNameEn,
       gracePeriodMinutes: Number(body.gracePeriodMinutes ?? 15),
       earlyCheckinMinutes: Number(body.earlyCheckinMinutes ?? 60),
       enforceTimeWindow: Boolean(body.enforceTimeWindow),

@@ -205,10 +205,12 @@ export function CertificateSheet({
   const layouts = getDefaultLayerLayouts(orientation, preset, config);
   const bgMode = config.backgroundMode || (config.activeCustomBgId ? 'custom-image' : 'template');
 
-  const activeCustomBg =
+  const rawActiveCustomBg =
     bgMode === 'custom-image' && config.activeCustomBgId
       ? (config.customBackgrounds || []).find((b) => b.id === config.activeCustomBgId)
       : undefined;
+  const activeCustomBg =
+    rawActiveCustomBg && rawActiveCustomBg.visible !== false ? rawActiveCustomBg : undefined;
 
   const accent = config.accentColor || preset.defaultAccent;
   const hiddenSet = new Set(config.hiddenCourseLogoIds || []);
@@ -221,6 +223,7 @@ export function CertificateSheet({
   const logoHeight = config.logoHeightPx || 64;
   const framePadding = config.framePaddingPx ?? 16;
   const showFrame = config.showFrame ?? true;
+  const showWatermark = config.showWatermark ?? bgMode !== 'custom-image';
   const contentScale = (config.contentScale ?? 100) / 100;
 
   const orgResolved = resolveCertificateText(config.orgText || '{{org}}', vars);
@@ -231,6 +234,8 @@ export function CertificateSheet({
   const footerResolved = resolveCertificateText(config.footerNoteText || '', vars);
   const issueDateResolved = resolveCertificateText(config.issueDateText || '', vars);
   const serialResolved = resolveCertificateText(config.serialFormat || '', vars);
+  const showIssueDate = (config.showIssueDate ?? true) && Boolean(issueDateResolved);
+  const showSerialCode = (config.showSerialCode ?? true) && Boolean(serialResolved);
 
   const dir = detectDirection(config.direction, `${titleResolved} ${bodyResolved}`);
 
@@ -353,16 +358,17 @@ export function CertificateSheet({
               <CornerOrnament color={accent} insetPx={framePadding + 6} position="br" />
             </>
           )}
-
-          {bgMode !== 'transparent' && (
-            <div
-              className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.04]"
-              style={{ color: accent }}
-            >
-              <Award className="h-[340px] w-[340px]" />
-            </div>
-          )}
         </>
+      )}
+
+      {/* Faint Certificate Watermark (independent toggle) */}
+      {showWatermark && bgMode !== 'transparent' && (
+        <div
+          className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.04]"
+          style={{ color: accent }}
+        >
+          <Award className="h-[340px] w-[340px]" />
+        </div>
       )}
 
       {/* Optional Frame even over Custom Image if user keeps showFrame enabled & custom-image chosen */}
@@ -660,7 +666,7 @@ export function CertificateSheet({
         )}
 
         {/* 10. Issue Date & Serial */}
-        {(issueDateResolved || serialResolved) && (
+        {(showIssueDate || showSerialCode) && (
           <LayerBox
             layerKey="serial"
             placement={layouts.serial}
@@ -681,8 +687,10 @@ export function CertificateSheet({
               className="tabular-nums space-y-0.5 px-2 py-0.5"
               dir="ltr"
             >
-              {issueDateResolved && <p className="whitespace-pre-wrap">{issueDateResolved}</p>}
-              {serialResolved && <p className="font-mono opacity-85 whitespace-pre-wrap">{serialResolved}</p>}
+              {showIssueDate && <p className="whitespace-pre-wrap">{issueDateResolved}</p>}
+              {showSerialCode && (
+                <p className="font-mono opacity-85 whitespace-pre-wrap">{serialResolved}</p>
+              )}
             </div>
           </LayerBox>
         )}

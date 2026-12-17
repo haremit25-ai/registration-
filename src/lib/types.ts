@@ -86,6 +86,7 @@ export interface CertificateCustomBackground {
   id: string;
   name: string;
   imageUrl: string;
+  visible?: boolean;
 }
 
 export interface CertificateSignature {
@@ -99,9 +100,11 @@ export interface CertificateSignature {
 
 export interface CertificateConfig {
   templateId?: string;
+  contentLang?: 'auto' | 'ku' | 'en';
   backgroundMode?: CertificateBackgroundMode;
   canvasBgColor?: string;
   showFrame?: boolean;
+  showWatermark?: boolean;
   framePaddingPx?: number;
   contentScale?: number;
   paperPreset?: CertificatePaperPreset;
@@ -111,6 +114,8 @@ export interface CertificateConfig {
   bgOffsetY?: number;
   showTitleUnderline?: boolean;
   showNameUnderline?: boolean;
+  showIssueDate?: boolean;
+  showSerialCode?: boolean;
   customBackgrounds?: CertificateCustomBackground[];
   activeCustomBgId?: string | null;
   bgOverlayOpacity?: number;
@@ -160,6 +165,12 @@ export interface CertificateConfig {
   customTexts?: CertificateCustomTextItem[];
 }
 
+export interface DepartmentItem {
+  id: string;
+  name: string;
+  name_en: string | null;
+}
+
 export interface CourseRecord {
   id: string;
   slug: string;
@@ -170,6 +181,7 @@ export interface CourseRecord {
   location_ku: string | null;
   location_en: string | null;
   instructor_name: string | null;
+  instructor_name_en: string | null;
   timezone: string;
   grace_period_minutes: number;
   early_checkin_minutes: number;

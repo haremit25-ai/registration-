@@ -10,6 +10,7 @@ import {
   Crosshair,
   Eye,
   EyeOff,
+  Globe,
   ImagePlus,
   Layers,
   LayoutTemplate,
@@ -60,6 +61,7 @@ import type {
   CourseLogoItem,
   CourseRecord,
   CourseSessionAdmin,
+  DepartmentItem,
   Lang,
 } from '@/lib/types';
 
@@ -257,10 +259,13 @@ function InlineTextStyleStrip({
 interface AdminCertificatePanelProps {
   lang: Lang;
   orgDisplay: string;
+  organizationNameKu?: string;
+  organizationNameEn?: string;
   course: CourseRecord;
   sessions: CourseSessionAdmin[];
   matrixRows: MatrixEmployeeRow[];
   departments: string[];
+  departmentItems?: DepartmentItem[];
   onCourseUpdated: (updatedCourse: CourseRecord) => void;
   showToast: (msg: string) => void;
 }
@@ -268,10 +273,13 @@ interface AdminCertificatePanelProps {
 export default function AdminCertificatePanel({
   lang,
   orgDisplay,
+  organizationNameKu,
+  organizationNameEn,
   course,
   sessions,
   matrixRows,
   departments,
+  departmentItems,
   onCourseUpdated,
   showToast,
 }: AdminCertificatePanelProps) {
@@ -643,46 +651,69 @@ export default function AdminCertificatePanel({
 
   const selectedSet = useMemo(() => new Set(selectedEmpIds), [selectedEmpIds]);
 
+  const deptEnMap = useMemo(() => {
+    const map = new Map<string, string>();
+    (departmentItems || []).forEach((item) => {
+      if (item.name_en && item.name_en.trim()) {
+        map.set(item.name, item.name_en.trim());
+      }
+    });
+    return map;
+  }, [departmentItems]);
+
   const buildVarsForEmployee = (emp?: MatrixEmployeeRow): CertificateRenderVars => {
     const dateRange = formatCourseDateRange(sessions);
-    const courseTitle =
-      resolvedConfig.direction === 'ltr'
-        ? course.title_en || course.title_ku
-        : lang === 'ku'
-          ? course.title_ku
-          : course.title_en || course.title_ku;
-    const loc =
-      resolvedConfig.direction === 'ltr'
-        ? course.location_en || course.location_ku || ''
-        : course.location_ku || course.location_en || '';
+    const effectiveDataLang: 'ku' | 'en' =
+      resolvedConfig.contentLang === 'en'
+        ? 'en'
+        : resolvedConfig.contentLang === 'ku'
+          ? 'ku'
+          : resolvedConfig.direction === 'ltr'
+            ? 'en'
+            : resolvedConfig.direction === 'rtl'
+              ? 'ku'
+              : lang;
 
-    if (!emp) {
-      return {
-        name: customPreviewName.trim() || 'ARAS MOHAMMED QADIR',
-        department: departments[0] || (lang === 'ku' ? 'بەشی نموونە' : 'Sample Department'),
-        course: courseTitle,
-        date: dateRange,
-        days: String(sessions.length || 3),
-        instructor: course.instructor_name || '',
-        location: loc,
-        code: '0001',
-        org: orgDisplay,
-      };
-    }
+    const orgKu = organizationNameKu || orgDisplay;
+    const orgEn = organizationNameEn || orgDisplay;
+    const courseKu = course.title_ku || course.title_en || '';
+    const courseEn = course.title_en || course.title_ku || '';
+    const locKu = course.location_ku || course.location_en || '';
+    const locEn = course.location_en || course.location_ku || '';
+    const instKu = course.instructor_name || course.instructor_name_en || '';
+    const instEn = course.instructor_name_en || course.instructor_name || '';
+
+    const rawDept = emp
+      ? emp.department
+      : departments[0] || departmentItems?.[0]?.name || 'بەشی نموونە';
+    const mappedDeptEn = deptEnMap.get(rawDept) || (emp ? rawDept : 'Sample Department');
+    const deptKu = emp ? rawDept : departments[0] || 'بەشی نموونە';
+    const deptEn = mappedDeptEn;
 
     return {
-      name:
-        customPreviewName.trim() && previewEmployeeId === '__sample__'
+      name: emp
+        ? customPreviewName.trim() && previewEmployeeId === '__sample__'
           ? customPreviewName.trim()
-          : emp.fullName,
-      department: emp.department,
-      course: courseTitle,
+          : emp.fullName
+        : customPreviewName.trim() || 'ARAS MOHAMMED QADIR',
+      department: effectiveDataLang === 'en' ? deptEn : deptKu,
+      department_ku: deptKu,
+      department_en: deptEn,
+      course: effectiveDataLang === 'en' ? courseEn : courseKu,
+      course_ku: courseKu,
+      course_en: courseEn,
       date: dateRange,
       days: String(sessions.length || 3),
-      instructor: course.instructor_name || '',
-      location: loc,
-      code: emp.employeeCode || emp.phone.slice(-4) || '001',
-      org: orgDisplay,
+      instructor: effectiveDataLang === 'en' ? instEn : instKu,
+      instructor_ku: instKu,
+      instructor_en: instEn,
+      location: effectiveDataLang === 'en' ? locEn : locKu,
+      location_ku: locKu,
+      location_en: locEn,
+      code: emp ? emp.employeeCode || emp.phone.slice(-4) || '001' : '0001',
+      org: effectiveDataLang === 'en' ? orgEn : orgKu,
+      org_ku: orgKu,
+      org_en: orgEn,
     };
   };
 
@@ -753,6 +784,7 @@ export default function AdminCertificatePanel({
       templateId: tpl.id,
       backgroundMode: 'template',
       activeCustomBgId: null,
+      showWatermark: true,
       accentColor: tpl.defaultAccent,
       canvasBgColor: tpl.surfaceBg,
       titleColor: tpl.defaultTitleColor,
@@ -777,12 +809,15 @@ export default function AdminCertificatePanel({
         id: `bg-${Date.now()}`,
         name: bgNameDraft.trim() || file.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'Template',
         imageUrl: dataUrl,
+        visible: true,
       };
       setConfig((prev) => ({
         ...prev,
         backgroundMode: 'custom-image',
         customBackgrounds: [...(prev.customBackgrounds || []).slice(0, 7), bgItem],
         activeCustomBgId: bgItem.id,
+        showFrame: false,
+        showWatermark: false,
       }));
       setBgNameDraft('');
     } catch {
@@ -802,12 +837,15 @@ export default function AdminCertificatePanel({
       id: `bg-${Date.now()}`,
       name: bgNameDraft.trim() || `Template ${(config.customBackgrounds?.length || 0) + 1}`,
       imageUrl: url,
+      visible: true,
     };
     setConfig((prev) => ({
       ...prev,
       backgroundMode: 'custom-image',
       customBackgrounds: [...(prev.customBackgrounds || []).slice(0, 7), bgItem],
       activeCustomBgId: bgItem.id,
+      showFrame: false,
+      showWatermark: false,
     }));
     setBgUrlDraft('');
     setBgNameDraft('');
@@ -1109,11 +1147,44 @@ export default function AdminCertificatePanel({
 
                 {/* Built-in Templates */}
                 <div>
-                  <h3 className="text-xs font-bold text-slate-800 mb-2">
-                    {lang === 'ku'
-                      ? 'تێمپلەیتە ئامادەکان'
-                      : 'Built-in Templates'}
-                  </h3>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <h3 className="text-xs font-bold text-slate-800">
+                      {lang === 'ku' ? 'تێمپلەیتە ئامادەکانی سیستەم' : 'Built-in System Templates'}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          backgroundMode:
+                            resolvedConfig.backgroundMode === 'template' ? 'solid' : 'template',
+                          showWatermark:
+                            resolvedConfig.backgroundMode === 'template' ? false : true,
+                        }))
+                      }
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold cursor-pointer ${
+                        resolvedConfig.backgroundMode === 'template'
+                          ? 'border-teal-200 bg-teal-50 text-teal-800'
+                          : 'border-rose-200 bg-rose-50 text-rose-700'
+                      }`}
+                    >
+                      {resolvedConfig.backgroundMode === 'template' ? (
+                        <>
+                          <Eye className="h-3.5 w-3.5" />
+                          <span>
+                            {lang === 'ku' ? 'تێمپلەیتی سیستەم دیارە' : 'System Template On'}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <EyeOff className="h-3.5 w-3.5" />
+                          <span>
+                            {lang === 'ku' ? 'تێمپلەیتی سیستەم شاردراوەتەوە' : 'System Template Hidden'}
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                   <div className="grid grid-cols-2 gap-2.5">
                     {CERTIFICATE_TEMPLATES.map((tpl) => {
                       const active =
@@ -1211,6 +1282,7 @@ export default function AdminCertificatePanel({
                         const active =
                           resolvedConfig.backgroundMode === 'custom-image' &&
                           resolvedConfig.activeCustomBgId === bg.id;
+                        const bgVisible = bg.visible !== false;
                         return (
                           <div
                             key={bg.id}
@@ -1227,39 +1299,91 @@ export default function AdminCertificatePanel({
                                   ...prev,
                                   backgroundMode: 'custom-image',
                                   activeCustomBgId: bg.id,
+                                  showFrame: false,
+                                  showWatermark: false,
+                                  customBackgrounds: (prev.customBackgrounds || []).map((item) =>
+                                    item.id === bg.id ? { ...item, visible: true } : item
+                                  ),
                                 }))
                               }
-                              className="w-full cursor-pointer"
+                              className="relative w-full cursor-pointer"
                             >
                               {/* eslint-disable-next-line @next/next/no-img-element */}
                               <img
                                 src={bg.imageUrl}
                                 alt={bg.name}
-                                className="h-14 w-full rounded-xl object-cover border border-slate-200"
+                                className={`h-14 w-full rounded-xl object-cover border border-slate-200 transition ${
+                                  bgVisible ? '' : 'opacity-35 grayscale'
+                                }`}
                               />
+                              {!bgVisible && (
+                                <span className="absolute inset-0 flex items-center justify-center">
+                                  <span className="rounded-md bg-rose-700/90 px-2 py-0.5 text-[10px] font-bold text-white">
+                                    {lang === 'ku' ? 'شاراوە' : 'Hidden'}
+                                  </span>
+                                </span>
+                              )}
                             </button>
                             <div className="flex items-center justify-between gap-1 text-[11px]">
                               <span className="truncate font-bold text-slate-700">{bg.name}</span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setConfig((prev) => ({
-                                    ...prev,
-                                    customBackgrounds: (prev.customBackgrounds || []).filter(
-                                      (item) => item.id !== bg.id
-                                    ),
-                                    activeCustomBgId:
-                                      prev.activeCustomBgId === bg.id ? null : prev.activeCustomBgId,
-                                    backgroundMode:
-                                      prev.activeCustomBgId === bg.id
-                                        ? 'template'
-                                        : prev.backgroundMode,
-                                  }))
-                                }
-                                className="text-rose-500 hover:text-rose-700 p-0.5 cursor-pointer"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
+                              <div className="flex items-center gap-0.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfig((prev) => ({
+                                      ...prev,
+                                      backgroundMode:
+                                        !bgVisible && prev.activeCustomBgId === bg.id
+                                          ? 'custom-image'
+                                          : prev.backgroundMode,
+                                      customBackgrounds: (prev.customBackgrounds || []).map(
+                                        (item) =>
+                                          item.id === bg.id
+                                            ? { ...item, visible: !bgVisible }
+                                            : item
+                                      ),
+                                    }))
+                                  }
+                                  title={
+                                    bgVisible
+                                      ? lang === 'ku'
+                                        ? 'شاردنەوەی ئەم وێنەیە'
+                                        : 'Hide this background image'
+                                      : lang === 'ku'
+                                        ? 'پیشاندانەوەی ئەم وێنەیە'
+                                        : 'Show this background image'
+                                  }
+                                  className="p-0.5 rounded hover:bg-slate-100 cursor-pointer"
+                                >
+                                  {bgVisible ? (
+                                    <Eye className="h-3.5 w-3.5 text-teal-600" />
+                                  ) : (
+                                    <EyeOff className="h-3.5 w-3.5 text-rose-500" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfig((prev) => ({
+                                      ...prev,
+                                      customBackgrounds: (prev.customBackgrounds || []).filter(
+                                        (item) => item.id !== bg.id
+                                      ),
+                                      activeCustomBgId:
+                                        prev.activeCustomBgId === bg.id
+                                          ? null
+                                          : prev.activeCustomBgId,
+                                      backgroundMode:
+                                        prev.activeCustomBgId === bg.id
+                                          ? 'template'
+                                          : prev.backgroundMode,
+                                    }))
+                                  }
+                                  className="text-rose-500 hover:text-rose-700 p-0.5 cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
                             </div>
                           </div>
                         );
@@ -1448,20 +1572,51 @@ export default function AdminCertificatePanel({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={resolvedConfig.showFrame}
-                        onChange={(e) =>
-                          setConfig((prev) => ({ ...prev, showFrame: e.target.checked }))
-                        }
-                        className="h-4 w-4 accent-teal-600"
-                      />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfig((prev) => ({ ...prev, showFrame: !resolvedConfig.showFrame }))
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                        resolvedConfig.showFrame
+                          ? 'border-teal-200 bg-teal-50 text-teal-800'
+                          : 'border-slate-200 bg-slate-50 text-slate-500'
+                      }`}
+                    >
+                      {resolvedConfig.showFrame ? (
+                        <Eye className="h-3.5 w-3.5 text-teal-600" />
+                      ) : (
+                        <EyeOff className="h-3.5 w-3.5 text-rose-500" />
+                      )}
                       <span>
-                        {lang === 'ku' ? 'پیشاندانی چوارچێوەی بڕوانامە' : 'Show Decorative Frame'}
+                        {lang === 'ku' ? 'چوارچێوەی بڕوانامە' : 'Decorative Frame'}
                       </span>
-                    </label>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          showWatermark: !resolvedConfig.showWatermark,
+                        }))
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                        resolvedConfig.showWatermark
+                          ? 'border-teal-200 bg-teal-50 text-teal-800'
+                          : 'border-slate-200 bg-slate-50 text-slate-500'
+                      }`}
+                    >
+                      {resolvedConfig.showWatermark ? (
+                        <Eye className="h-3.5 w-3.5 text-teal-600" />
+                      ) : (
+                        <EyeOff className="h-3.5 w-3.5 text-rose-500" />
+                      )}
+                      <span>
+                        {lang === 'ku' ? 'نیشانەی ئاوی باکگراوند' : 'Background Watermark'}
+                      </span>
+                    </button>
                   </div>
 
                   {resolvedConfig.showFrame && (
@@ -1523,6 +1678,47 @@ export default function AdminCertificatePanel({
             {/* SUBTAB 2: DYNAMIC TEXTS & VISIBILITY TOGGLES */}
             {studioTab === 'content' && (
               <div className="space-y-4">
+                {/* Certificate Dynamic Data Language */}
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                    <Globe className="h-3.5 w-3.5 text-teal-600" />
+                    <span>
+                      {lang === 'ku'
+                        ? 'زمانی داتای سەر بڕوانامە (خول، بەش، دامەزراوە، شوێن، ڕاهێنەر)'
+                        : 'Certificate Dynamic Data Language'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'auto', ku: 'خۆکار', en: 'Auto' },
+                        { id: 'ku', ku: 'کوردی', en: 'Kurdish' },
+                        { id: 'en', ku: 'English', en: 'English' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          setConfig((prev) => ({ ...prev, contentLang: opt.id }))
+                        }
+                        className={`rounded-xl border px-2.5 py-1.5 text-xs font-bold cursor-pointer transition ${
+                          resolvedConfig.contentLang === opt.id
+                            ? 'border-teal-600 bg-teal-700 text-white'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {lang === 'ku' ? opt.ku : opt.en}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[10px] text-slate-500">
+                    {lang === 'ku'
+                      ? 'کاتێک English هەڵدەبژێریت، هەموو ناونیشانی خول، بەش، شوێن، ڕاهێنەر و دامەزراوە لە ناوە ئینگلیزییەکانەوە وەردەگیرێن.'
+                      : 'When English is selected, course, department, org, location, and instructor use English values.'}
+                  </p>
+                </div>
+
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     {lang === 'ku' ? 'نموونەی ئامادەکراوی دەق' : 'Quick Text Presets'}
@@ -1779,7 +1975,10 @@ export default function AdminCertificatePanel({
                           onClick={() =>
                             setConfig((prev) => ({
                               ...prev,
-                              bodyText: getCertificateTextPreset('ku').bodyText || '',
+                              bodyText:
+                                getCertificateTextPreset(
+                                  resolvedConfig.contentLang === 'en' ? 'en' : 'ku'
+                                ).bodyText || '',
                             }))
                           }
                           className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
@@ -2004,10 +2203,28 @@ export default function AdminCertificatePanel({
                         </label>
                         <button
                           type="button"
-                          onClick={() => toggleLayerVisibility('serial')}
+                          onClick={() =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              showIssueDate: !resolvedConfig.showIssueDate,
+                            }))
+                          }
+                          title={
+                            resolvedConfig.showIssueDate
+                              ? lang === 'ku'
+                                ? 'شاردنەوەی بەروار'
+                                : 'Hide issue date'
+                              : lang === 'ku'
+                                ? 'پیشاندانی بەروار'
+                                : 'Show issue date'
+                          }
                           className="cursor-pointer"
                         >
-                          {layouts.serial.visible ? <Eye className="h-3.5 w-3.5 text-teal-600" /> : <EyeOff className="h-3.5 w-3.5 text-rose-500" />}
+                          {resolvedConfig.showIssueDate && layouts.serial.visible ? (
+                            <Eye className="h-3.5 w-3.5 text-teal-600" />
+                          ) : (
+                            <EyeOff className="h-3.5 w-3.5 text-rose-500" />
+                          )}
                         </button>
                       </div>
                       <input
@@ -2022,9 +2239,36 @@ export default function AdminCertificatePanel({
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
-                        {lang === 'ku' ? 'ژمارەی زنجیرەیی' : 'Serial Format'}
-                      </label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-xs font-bold text-slate-700">
+                          {lang === 'ku' ? 'ژمارەی زنجیرەیی' : 'Serial Format'}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              showSerialCode: !resolvedConfig.showSerialCode,
+                            }))
+                          }
+                          title={
+                            resolvedConfig.showSerialCode
+                              ? lang === 'ku'
+                                ? 'شاردنەوەی کۆدی زنجیرەیی'
+                                : 'Hide serial number'
+                              : lang === 'ku'
+                                ? 'پیشاندانی کۆدی زنجیرەیی'
+                                : 'Show serial number'
+                          }
+                          className="cursor-pointer"
+                        >
+                          {resolvedConfig.showSerialCode && layouts.serial.visible ? (
+                            <Eye className="h-3.5 w-3.5 text-teal-600" />
+                          ) : (
+                            <EyeOff className="h-3.5 w-3.5 text-rose-500" />
+                          )}
+                        </button>
+                      </div>
                       <input
                         type="text"
                         dir="ltr"
@@ -2333,8 +2577,8 @@ export default function AdminCertificatePanel({
                   )}
                 </div>
 
-                {/* Global Direction & Underlines */}
-                <div className="rounded-2xl border border-slate-200 p-3.5 space-y-2.5 text-xs">
+                {/* Global Direction & Complete Element Hide/Show Toggles */}
+                <div className="rounded-2xl border border-slate-200 p-3.5 space-y-3 text-xs">
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">
                       {lang === 'ku' ? 'ئاڕاستەی نووسین' : 'Text Direction'}
@@ -2355,36 +2599,138 @@ export default function AdminCertificatePanel({
                     </select>
                   </div>
 
-                  <div className="flex flex-wrap gap-4 pt-1">
-                    <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={resolvedConfig.showTitleUnderline}
-                        onChange={(e) =>
-                          setConfig((prev) => ({
-                            ...prev,
-                            showTitleUnderline: e.target.checked,
-                          }))
-                        }
-                        className="h-3.5 w-3.5 accent-teal-600"
-                      />
-                      <span>{lang === 'ku' ? 'هێڵی ژێر سەردێڕ' : 'Title Underline'}</span>
-                    </label>
-
-                    <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={resolvedConfig.showNameUnderline}
-                        onChange={(e) =>
-                          setConfig((prev) => ({
-                            ...prev,
-                            showNameUnderline: e.target.checked,
-                          }))
-                        }
-                        className="h-3.5 w-3.5 accent-teal-600"
-                      />
-                      <span>{lang === 'ku' ? 'هێڵی ژێر ناوی کارمەند' : 'Name Underline'}</span>
-                    </label>
+                  <div className="space-y-1.5 pt-1">
+                    <p className="text-[11px] font-bold text-slate-700">
+                      {lang === 'ku'
+                        ? 'پیشاندان و شاردنەوەی هەموو توخمە لاوەکییەکان:'
+                        : 'Hide / Show Extra Certificate Elements:'}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          {
+                            label: lang === 'ku' ? 'تێمپلەیتی سیستەم' : 'System Template',
+                            visible: resolvedConfig.backgroundMode === 'template',
+                            toggle: () =>
+                              setConfig((prev) => ({
+                                ...prev,
+                                backgroundMode:
+                                  resolvedConfig.backgroundMode === 'template' ? 'solid' : 'template',
+                                showWatermark:
+                                  resolvedConfig.backgroundMode === 'template' ? false : true,
+                              })),
+                          },
+                          ...(resolvedConfig.activeCustomBgId
+                            ? [
+                                {
+                                  label:
+                                    lang === 'ku' ? 'وێنەی باکگراوندی تایبەت' : 'Custom Bg Image',
+                                  visible:
+                                    resolvedConfig.backgroundMode === 'custom-image' &&
+                                    (resolvedConfig.customBackgrounds || []).find(
+                                      (b) => b.id === resolvedConfig.activeCustomBgId
+                                    )?.visible !== false,
+                                  toggle: () =>
+                                    setConfig((prev) => {
+                                      const curBg = (prev.customBackgrounds || []).find(
+                                        (b) => b.id === prev.activeCustomBgId
+                                      );
+                                      const curVis =
+                                        resolvedConfig.backgroundMode === 'custom-image' &&
+                                        curBg?.visible !== false;
+                                      return {
+                                        ...prev,
+                                        backgroundMode: !curVis ? 'custom-image' : prev.backgroundMode,
+                                        customBackgrounds: (prev.customBackgrounds || []).map((b) =>
+                                          b.id === prev.activeCustomBgId
+                                            ? { ...b, visible: !curVis }
+                                            : b
+                                        ),
+                                      };
+                                    }),
+                                },
+                              ]
+                            : []),
+                          {
+                            label: lang === 'ku' ? 'چوارچێوە' : 'Frame',
+                            visible: resolvedConfig.showFrame,
+                            toggle: () =>
+                              setConfig((prev) => ({
+                                ...prev,
+                                showFrame: !resolvedConfig.showFrame,
+                              })),
+                          },
+                          {
+                            label: lang === 'ku' ? 'نیشانەی ئاوی' : 'Watermark',
+                            visible: resolvedConfig.showWatermark,
+                            toggle: () =>
+                              setConfig((prev) => ({
+                                ...prev,
+                                showWatermark: !resolvedConfig.showWatermark,
+                              })),
+                          },
+                          {
+                            label: lang === 'ku' ? 'هێڵی ژێر سەردێڕ' : 'Title Line',
+                            visible: resolvedConfig.showTitleUnderline,
+                            toggle: () =>
+                              setConfig((prev) => ({
+                                ...prev,
+                                showTitleUnderline: !resolvedConfig.showTitleUnderline,
+                              })),
+                          },
+                          {
+                            label: lang === 'ku' ? 'هێڵی ژێر ناو' : 'Name Line',
+                            visible: resolvedConfig.showNameUnderline,
+                            toggle: () =>
+                              setConfig((prev) => ({
+                                ...prev,
+                                showNameUnderline: !resolvedConfig.showNameUnderline,
+                              })),
+                          },
+                          {
+                            label: lang === 'ku' ? 'بەرواری دەرچوون' : 'Issue Date',
+                            visible: resolvedConfig.showIssueDate,
+                            toggle: () =>
+                              setConfig((prev) => ({
+                                ...prev,
+                                showIssueDate: !resolvedConfig.showIssueDate,
+                              })),
+                          },
+                          {
+                            label: lang === 'ku' ? 'کۆدی زنجیرەیی' : 'Serial Code',
+                            visible: resolvedConfig.showSerialCode,
+                            toggle: () =>
+                              setConfig((prev) => ({
+                                ...prev,
+                                showSerialCode: !resolvedConfig.showSerialCode,
+                              })),
+                          },
+                          {
+                            label: lang === 'ku' ? 'مۆری فەرمی' : 'Official Seal',
+                            visible: layouts.seal.visible,
+                            toggle: () => toggleLayerVisibility('seal'),
+                          },
+                        ] as Array<{ label: string; visible: boolean; toggle: () => void }>
+                      ).map((el) => (
+                        <button
+                          key={el.label}
+                          type="button"
+                          onClick={el.toggle}
+                          className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold cursor-pointer ${
+                            el.visible
+                              ? 'border-teal-200 bg-teal-50/70 text-teal-900'
+                              : 'border-rose-200 bg-rose-50/70 text-rose-700'
+                          }`}
+                        >
+                          {el.visible ? (
+                            <Eye className="h-3.5 w-3.5 text-teal-600" />
+                          ) : (
+                            <EyeOff className="h-3.5 w-3.5 text-rose-500" />
+                          )}
+                          <span>{el.label}</span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>

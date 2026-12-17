@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS public.courses (
   location_ku text,
   location_en text,
   instructor_name text,
+  instructor_name_en text,
   timezone text NOT NULL DEFAULT 'Asia/Baghdad',
   grace_period_minutes integer NOT NULL DEFAULT 15 CHECK (grace_period_minutes >= 0 AND grace_period_minutes <= 180),
   early_checkin_minutes integer NOT NULL DEFAULT 60 CHECK (early_checkin_minutes >= 0 AND early_checkin_minutes <= 360),
@@ -61,6 +62,7 @@ CREATE TABLE IF NOT EXISTS public.courses (
 
 ALTER TABLE public.courses
   ADD COLUMN IF NOT EXISTS hide_day_selector boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS instructor_name_en text,
   ADD COLUMN IF NOT EXISTS extra_info_boxes jsonb NOT NULL DEFAULT '[]'::jsonb,
   ADD COLUMN IF NOT EXISTS logos jsonb NOT NULL DEFAULT '[]'::jsonb,
   ADD COLUMN IF NOT EXISTS certificate_config jsonb NOT NULL DEFAULT '{}'::jsonb;
@@ -134,8 +136,12 @@ CREATE INDEX IF NOT EXISTS idx_attendance_employee ON public.attendance_records 
 CREATE TABLE IF NOT EXISTS public.departments (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   name text NOT NULL UNIQUE,
+  name_en text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.departments
+  ADD COLUMN IF NOT EXISTS name_en text;
 
 -- 7. Enable Row Level Security
 ALTER TABLE public.admin_settings ENABLE ROW LEVEL SECURITY;
@@ -146,18 +152,31 @@ ALTER TABLE public.employees ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.attendance_records ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.departments ENABLE ROW LEVEL SECURITY;
 
-INSERT INTO public.departments (name)
-SELECT v.name
+INSERT INTO public.departments (name, name_en)
+SELECT v.name, v.name_en
 FROM (
   VALUES
-    ('کارگێڕی و سەرچاوە مرۆییەکان (HR)'),
-    ('تەکنەلۆژیای زانیاری (IT)'),
-    ('ژمێریاری و دارایی'),
-    ('پەیوەندییەکان و ڕاگەیاندن'),
-    ('کاروباری یاسایی'),
-    ('خزمەتگوزاری و لۆجستیک')
-) AS v(name)
+    ('کارگێڕی و سەرچاوە مرۆییەکان (HR)', 'Administration & Human Resources (HR)'),
+    ('تەکنەلۆژیای زانیاری (IT)', 'Information Technology (IT)'),
+    ('ژمێریاری و دارایی', 'Accounting & Finance'),
+    ('پەیوەندییەکان و ڕاگەیاندن', 'Communications & Media'),
+    ('کاروباری یاسایی', 'Legal Affairs'),
+    ('خزمەتگوزاری و لۆجستیک', 'Services & Logistics')
+) AS v(name, name_en)
 WHERE NOT EXISTS (SELECT 1 FROM public.departments);
+
+UPDATE public.departments SET name_en = 'Administration & Human Resources (HR)'
+  WHERE name = 'کارگێڕی و سەرچاوە مرۆییەکان (HR)' AND name_en IS NULL;
+UPDATE public.departments SET name_en = 'Information Technology (IT)'
+  WHERE name = 'تەکنەلۆژیای زانیاری (IT)' AND name_en IS NULL;
+UPDATE public.departments SET name_en = 'Accounting & Finance'
+  WHERE name = 'ژمێریاری و دارایی' AND name_en IS NULL;
+UPDATE public.departments SET name_en = 'Communications & Media'
+  WHERE name = 'پەیوەندییەکان و ڕاگەیاندن' AND name_en IS NULL;
+UPDATE public.departments SET name_en = 'Legal Affairs'
+  WHERE name = 'کاروباری یاسایی' AND name_en IS NULL;
+UPDATE public.departments SET name_en = 'Services & Logistics'
+  WHERE name = 'خزمەتگوزاری و لۆجستیک' AND name_en IS NULL;
 
 -- 8. Seed initial 3-day course if none exists yet (Day 1 active, Days 2-3 closed)
 DO $$

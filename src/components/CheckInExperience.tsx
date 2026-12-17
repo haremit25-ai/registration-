@@ -70,6 +70,7 @@ interface PublicDataPayload {
   zonedNow: { date: string; time: string };
   organization: { organizationNameKu: string; organizationNameEn: string };
   departments?: string[];
+  departmentItems?: Array<{ name: string; name_en: string | null }>;
 }
 
 const DEFAULT_DEPARTMENTS = [
@@ -346,6 +347,16 @@ export default function CheckInExperience({
     return list && list.length > 0 ? list : DEFAULT_DEPARTMENTS;
   }, [data?.departments]);
 
+  const deptDisplayMap = useMemo(() => {
+    const map = new Map<string, string>();
+    (data?.departmentItems || []).forEach((item) => {
+      if (item.name_en && item.name_en.trim()) {
+        map.set(item.name, item.name_en.trim());
+      }
+    });
+    return map;
+  }, [data?.departmentItems]);
+
   const isCustomDepartment =
     customDeptMode || (Boolean(department) && !departmentOptions.includes(department));
 
@@ -562,11 +573,14 @@ export default function CheckInExperience({
                       </span>
                     </div>
                   )}
-                  {course.instructor_name && (
+                  {(course.instructor_name || course.instructor_name_en) && (
                     <div className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-1.5">
                       <User className="h-3.5 w-3.5 text-teal-300 shrink-0" />
                       <span>
-                        {dict.instructorLabel}: {course.instructor_name}
+                        {dict.instructorLabel}:{' '}
+                        {lang === 'ku'
+                          ? course.instructor_name || course.instructor_name_en
+                          : course.instructor_name_en || course.instructor_name}
                       </span>
                     </div>
                   )}
@@ -1086,7 +1100,9 @@ export default function CheckInExperience({
                               </option>
                               {departmentOptions.map((deptName) => (
                                 <option key={deptName} value={deptName}>
-                                  {deptName}
+                                  {lang === 'en'
+                                    ? deptDisplayMap.get(deptName) || deptName
+                                    : deptName}
                                 </option>
                               ))}
                               <option value={OTHER_DEPT_VALUE}>

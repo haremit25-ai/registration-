@@ -179,6 +179,16 @@ export const CERTIFICATE_VARIABLE_TOKENS = [
   { token: '{{location}}', labelKu: 'شوێن', labelEn: 'Location' },
   { token: '{{code}}', labelKu: 'کۆدی کارمەند', labelEn: 'Employee ID' },
   { token: '{{org}}', labelKu: 'ناوی دامەزراوە', labelEn: 'Organization' },
+  { token: '{{course_en}}', labelKu: 'ناوی خول (EN)', labelEn: 'Course (EN)' },
+  { token: '{{department_en}}', labelKu: 'بەش (EN)', labelEn: 'Department (EN)' },
+  { token: '{{location_en}}', labelKu: 'شوێن (EN)', labelEn: 'Location (EN)' },
+  { token: '{{instructor_en}}', labelKu: 'ڕاهێنەر (EN)', labelEn: 'Instructor (EN)' },
+  { token: '{{org_en}}', labelKu: 'دامەزراوە (EN)', labelEn: 'Org (EN)' },
+  { token: '{{course_ku}}', labelKu: 'ناوی خول (کوردی)', labelEn: 'Course (KU)' },
+  { token: '{{department_ku}}', labelKu: 'بەش (کوردی)', labelEn: 'Department (KU)' },
+  { token: '{{location_ku}}', labelKu: 'شوێن (کوردی)', labelEn: 'Location (KU)' },
+  { token: '{{instructor_ku}}', labelKu: 'ڕاهێنەر (کوردی)', labelEn: 'Instructor (KU)' },
+  { token: '{{org_ku}}', labelKu: 'دامەزراوە (کوردی)', labelEn: 'Org (KU)' },
 ];
 
 export interface ResolvedLayerTextStyle {
@@ -388,6 +398,7 @@ export function getCertificateTextPreset(
   presetLang: 'ku' | 'en' | 'bilingual'
 ): Pick<
   CertificateConfig,
+  | 'contentLang'
   | 'orgText'
   | 'titleText'
   | 'subtitleText'
@@ -401,6 +412,7 @@ export function getCertificateTextPreset(
 > {
   if (presetLang === 'en') {
     return {
+      contentLang: 'en',
       orgText: '{{org}}',
       titleText: 'CERTIFICATE OF PARTICIPATION',
       subtitleText: 'THIS CERTIFICATE IS PROUDLY PRESENTED TO',
@@ -417,13 +429,14 @@ export function getCertificateTextPreset(
 
   if (presetLang === 'bilingual') {
     return {
-      orgText: '{{org}}',
+      contentLang: 'auto',
+      orgText: '{{org_ku}}  |  {{org_en}}',
       titleText: 'بڕوانامەی بەشداربوون  |  CERTIFICATE OF ATTENDANCE',
       subtitleText: 'پێشکەش دەکرێت بە بەڕێز / PROUDLY PRESENTED TO',
       namePrefixText: '',
       bodyText:
-        'بەهۆی بەشداریکردنی سەرکەوتووانەی لە خولی ڕاهێنانی «{{course}}» بۆ ماوەی {{days}} ڕۆژ لە بەرواری {{date}}.\nSuccessfully participated in "{{course}}" ({{department}}).',
-      footerNoteText: '{{location}} • {{date}}',
+        'بەهۆی بەشداریکردنی سەرکەوتووانەی لە خولی ڕاهێنانی «{{course_ku}}» بۆ ماوەی {{days}} ڕۆژ لە بەرواری {{date}}.\nSuccessfully participated in "{{course_en}}" ({{department_en}}).',
+      footerNoteText: '{{location_ku}} / {{location_en}} • {{date}}',
       direction: 'auto',
       titleFont: 'noto-arabic',
       nameFont: 'classic-serif',
@@ -432,6 +445,7 @@ export function getCertificateTextPreset(
   }
 
   return {
+    contentLang: 'ku',
     orgText: '{{org}}',
     titleText: 'بڕوانامەی ڕێزلێنان و بەشداربوون',
     subtitleText: 'پێشکەش دەکرێت بە',
@@ -465,6 +479,7 @@ export function mergeCertificateDefaults(
     | 'backgroundMode'
     | 'canvasBgColor'
     | 'showFrame'
+    | 'showWatermark'
     | 'framePaddingPx'
     | 'contentScale'
     | 'paperPreset'
@@ -474,9 +489,12 @@ export function mergeCertificateDefaults(
     | 'bgOffsetY'
     | 'showTitleUnderline'
     | 'showNameUnderline'
+    | 'showIssueDate'
+    | 'showSerialCode'
     | 'bgOverlayOpacity'
     | 'orientation'
     | 'direction'
+    | 'contentLang'
     | 'accentColor'
     | 'orgText'
     | 'titleText'
@@ -526,6 +544,7 @@ export function mergeCertificateDefaults(
     backgroundMode: derivedBgMode,
     canvasBgColor: cfg.canvasBgColor || preset.surfaceBg,
     showFrame: cfg.showFrame ?? true,
+    showWatermark: cfg.showWatermark ?? derivedBgMode !== 'custom-image',
     framePaddingPx: cfg.framePaddingPx ?? 16,
     contentScale: cfg.contentScale ?? 100,
     paperPreset: cfg.paperPreset || 'a4',
@@ -535,11 +554,14 @@ export function mergeCertificateDefaults(
     bgOffsetY: cfg.bgOffsetY ?? 0,
     showTitleUnderline: cfg.showTitleUnderline ?? true,
     showNameUnderline: cfg.showNameUnderline ?? true,
+    showIssueDate: cfg.showIssueDate ?? true,
+    showSerialCode: cfg.showSerialCode ?? true,
     customBackgrounds: cfg.customBackgrounds || [],
     activeCustomBgId: cfg.activeCustomBgId ?? null,
     bgOverlayOpacity: cfg.bgOverlayOpacity ?? 15,
     orientation: cfg.orientation || 'landscape',
     direction: cfg.direction || 'auto',
+    contentLang: cfg.contentLang || 'auto',
     accentColor: cfg.accentColor || preset.defaultAccent,
     orgText: cfg.orgText ?? kuDefaults.orgText ?? orgDisplay,
     titleText: cfg.titleText ?? kuDefaults.titleText ?? '',
@@ -576,25 +598,45 @@ export function mergeCertificateDefaults(
 export interface CertificateRenderVars {
   name: string;
   department: string;
+  department_ku?: string;
+  department_en?: string;
   course: string;
+  course_ku?: string;
+  course_en?: string;
   date: string;
   days: string;
   instructor: string;
+  instructor_ku?: string;
+  instructor_en?: string;
   location: string;
+  location_ku?: string;
+  location_en?: string;
   code: string;
   org: string;
+  org_ku?: string;
+  org_en?: string;
 }
 
 export function resolveCertificateText(template: string, vars: CertificateRenderVars): string {
   if (!template) return '';
   return template
     .replace(/\{\{\s*name\s*\}\}/gi, vars.name)
+    .replace(/\{\{\s*department_ku\s*\}\}/gi, vars.department_ku ?? vars.department)
+    .replace(/\{\{\s*department_en\s*\}\}/gi, vars.department_en ?? vars.department)
     .replace(/\{\{\s*department\s*\}\}/gi, vars.department)
+    .replace(/\{\{\s*course_ku\s*\}\}/gi, vars.course_ku ?? vars.course)
+    .replace(/\{\{\s*course_en\s*\}\}/gi, vars.course_en ?? vars.course)
     .replace(/\{\{\s*course\s*\}\}/gi, vars.course)
     .replace(/\{\{\s*date\s*\}\}/gi, vars.date)
     .replace(/\{\{\s*days\s*\}\}/gi, vars.days)
+    .replace(/\{\{\s*instructor_ku\s*\}\}/gi, vars.instructor_ku ?? vars.instructor)
+    .replace(/\{\{\s*instructor_en\s*\}\}/gi, vars.instructor_en ?? vars.instructor)
     .replace(/\{\{\s*instructor\s*\}\}/gi, vars.instructor)
+    .replace(/\{\{\s*location_ku\s*\}\}/gi, vars.location_ku ?? vars.location)
+    .replace(/\{\{\s*location_en\s*\}\}/gi, vars.location_en ?? vars.location)
     .replace(/\{\{\s*location\s*\}\}/gi, vars.location)
     .replace(/\{\{\s*code\s*\}\}/gi, vars.code)
+    .replace(/\{\{\s*org_ku\s*\}\}/gi, vars.org_ku ?? vars.org)
+    .replace(/\{\{\s*org_en\s*\}\}/gi, vars.org_en ?? vars.org)
     .replace(/\{\{\s*org\s*\}\}/gi, vars.org);
 }

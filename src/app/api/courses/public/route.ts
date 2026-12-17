@@ -2,20 +2,21 @@ import { NextRequest, NextResponse, connection } from 'next/server';
 import {
   getPublicCourseWithSessions,
   getPublicOrganizationInfo,
-  listPublicDepartments,
+  listPublicDepartmentItems,
 } from '@/lib/attendance-repo';
 import { ensureSchemaReady, isSchemaDriftError } from '@/lib/ensure-schema';
 
 async function loadPublicPayload(slug?: string) {
-  const [courseData, orgInfo, departments] = await Promise.all([
+  const [courseData, orgInfo, departmentItems] = await Promise.all([
     getPublicCourseWithSessions(slug),
     getPublicOrganizationInfo(),
-    listPublicDepartments(),
+    listPublicDepartmentItems(),
   ]);
   return {
     ...courseData,
     organization: orgInfo,
-    departments,
+    departments: departmentItems.map((d) => d.name),
+    departmentItems,
   };
 }
 

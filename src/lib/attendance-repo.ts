@@ -122,6 +122,9 @@ export function sanitizeCertificateConfig(raw: unknown): CertificateConfig {
   if (typeof rec.templateId === 'string' && rec.templateId.trim()) {
     out.templateId = rec.templateId.trim().slice(0, 64);
   }
+  if (rec.contentLang === 'auto' || rec.contentLang === 'ku' || rec.contentLang === 'en') {
+    out.contentLang = rec.contentLang;
+  }
   if (
     rec.backgroundMode === 'template' ||
     rec.backgroundMode === 'solid' ||
@@ -132,6 +135,7 @@ export function sanitizeCertificateConfig(raw: unknown): CertificateConfig {
   }
   out.canvasBgColor = safeColor(rec.canvasBgColor);
   if (typeof rec.showFrame === 'boolean') out.showFrame = rec.showFrame;
+  if (typeof rec.showWatermark === 'boolean') out.showWatermark = rec.showWatermark;
   out.framePaddingPx = clampNum(rec.framePaddingPx, 0, 80);
   out.contentScale = clampNum(rec.contentScale, 60, 140);
   if (rec.paperPreset === 'a4' || rec.paperPreset === 'a5' || rec.paperPreset === 'letter') {
@@ -145,6 +149,8 @@ export function sanitizeCertificateConfig(raw: unknown): CertificateConfig {
   out.bgOffsetY = clampFloat(rec.bgOffsetY, -60, 60);
   if (typeof rec.showTitleUnderline === 'boolean') out.showTitleUnderline = rec.showTitleUnderline;
   if (typeof rec.showNameUnderline === 'boolean') out.showNameUnderline = rec.showNameUnderline;
+  if (typeof rec.showIssueDate === 'boolean') out.showIssueDate = rec.showIssueDate;
+  if (typeof rec.showSerialCode === 'boolean') out.showSerialCode = rec.showSerialCode;
 
   if (typeof rec.activeCustomBgId === 'string' && rec.activeCustomBgId.trim()) {
     out.activeCustomBgId = rec.activeCustomBgId.trim().slice(0, 64);
@@ -170,6 +176,7 @@ export function sanitizeCertificateConfig(raw: unknown): CertificateConfig {
             ? bg.name.trim().slice(0, 80)
             : `Template ${i + 1}`,
         imageUrl,
+        visible: typeof bg.visible === 'boolean' ? bg.visible : undefined,
       });
     }
     out.customBackgrounds = bgs;
@@ -391,6 +398,7 @@ function mapCourse(row: Record<string, unknown>): CourseRecord {
     location_ku: row.location_ku ? String(row.location_ku) : null,
     location_en: row.location_en ? String(row.location_en) : null,
     instructor_name: row.instructor_name ? String(row.instructor_name) : null,
+    instructor_name_en: row.instructor_name_en ? String(row.instructor_name_en) : null,
     timezone: String(row.timezone || 'Asia/Baghdad'),
     grace_period_minutes: Number(row.grace_period_minutes ?? 15),
     early_checkin_minutes: Number(row.early_checkin_minutes ?? 60),
@@ -930,6 +938,7 @@ export async function createCourseWithSessions(input: {
   locationKu?: string;
   locationEn?: string;
   instructorName?: string;
+  instructorNameEn?: string;
   gracePeriodMinutes: number;
   earlyCheckinMinutes: number;
   enforceTimeWindow: boolean;
@@ -976,11 +985,11 @@ export async function createCourseWithSessions(input: {
     const courseRes = await client.query(
       `INSERT INTO public.courses (
          slug, title_ku, title_en, description_ku, description_en,
-         location_ku, location_en, instructor_name,
+         location_ku, location_en, instructor_name, instructor_name_en,
          grace_period_minutes, early_checkin_minutes,
          enforce_time_window, require_daily_pin, hide_day_selector,
          extra_info_boxes, logos, is_active, is_default
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15::jsonb,true,$16)
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16::jsonb,true,$17)
        RETURNING *`,
       [
         finalSlug,
@@ -991,6 +1000,7 @@ export async function createCourseWithSessions(input: {
         input.locationKu?.trim() || null,
         input.locationEn?.trim() || null,
         input.instructorName?.trim() || null,
+        input.instructorNameEn?.trim() || null,
         input.gracePeriodMinutes,
         input.earlyCheckinMinutes,
         input.enforceTimeWindow,
@@ -1043,6 +1053,7 @@ export async function updateCourseAndSessions(
     locationKu?: string;
     locationEn?: string;
     instructorName?: string;
+    instructorNameEn?: string;
     gracePeriodMinutes: number;
     earlyCheckinMinutes: number;
     enforceTimeWindow: boolean;
@@ -1100,15 +1111,16 @@ export async function updateCourseAndSessions(
          location_ku = $6,
          location_en = $7,
          instructor_name = $8,
-         grace_period_minutes = $9,
-         early_checkin_minutes = $10,
-         enforce_time_window = $11,
-         require_daily_pin = $12,
-         hide_day_selector = $13,
-         extra_info_boxes = $14::jsonb,
-         logos = $15::jsonb,
-         is_active = $16,
-         is_default = $17,
+         instructor_name_en = $9,
+         grace_period_minutes = $10,
+         early_checkin_minutes = $11,
+         enforce_time_window = $12,
+         require_daily_pin = $13,
+         hide_day_selector = $14,
+         extra_info_boxes = $15::jsonb,
+         logos = $16::jsonb,
+         is_active = $17,
+         is_default = $18,
          updated_at = now()
        WHERE id = $1
        RETURNING *`,
@@ -1121,6 +1133,7 @@ export async function updateCourseAndSessions(
         input.locationKu?.trim() || null,
         input.locationEn?.trim() || null,
         input.instructorName?.trim() || null,
+        input.instructorNameEn?.trim() || null,
         input.gracePeriodMinutes,
         input.earlyCheckinMinutes,
         input.enforceTimeWindow,
@@ -1341,6 +1354,7 @@ export async function deleteCourseParticipant(
 export interface DepartmentItem {
   id: string;
   name: string;
+  name_en: string | null;
 }
 
 export async function listPublicDepartments(): Promise<string[]> {
@@ -1351,10 +1365,20 @@ export async function listPublicDepartments(): Promise<string[]> {
   return res.rows.map((r) => r.name);
 }
 
+export async function listPublicDepartmentItems(): Promise<
+  Array<{ name: string; name_en: string | null }>
+> {
+  const pool = getPool();
+  const res = await pool.query<{ name: string; name_en: string | null }>(
+    `SELECT name, name_en FROM public.departments ORDER BY created_at ASC, name ASC`
+  );
+  return res.rows;
+}
+
 export async function listAdminDepartments(): Promise<DepartmentItem[]> {
   const pool = getPool();
   const res = await pool.query<DepartmentItem>(
-    `SELECT id, name FROM public.departments ORDER BY created_at ASC, name ASC`
+    `SELECT id, name, name_en FROM public.departments ORDER BY created_at ASC, name ASC`
   );
   return res.rows;
 }
