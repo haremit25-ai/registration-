@@ -1,6 +1,10 @@
 import type {
   CertificateConfig,
   CertificateFontKey,
+  CertificateLayerKey,
+  CertificateLayerPlacement,
+  CertificatePaperPreset,
+  CertificateTextBlockStyle,
   CourseRecord,
   CourseSessionAdmin,
 } from './types';
@@ -15,7 +19,13 @@ export interface CertificateTemplatePreset {
   defaultTitleColor: string;
   defaultNameColor: string;
   defaultBodyColor: string;
-  borderStyle: 'double-ornate' | 'royal-frame' | 'modern-ribbon' | 'minimal-clean' | 'ivory-classic' | 'crimson-crest';
+  borderStyle:
+    | 'double-ornate'
+    | 'royal-frame'
+    | 'modern-ribbon'
+    | 'minimal-clean'
+    | 'ivory-classic'
+    | 'crimson-crest';
 }
 
 export const CERTIFICATE_TEMPLATES: CertificateTemplatePreset[] = [
@@ -109,7 +119,8 @@ export const CERTIFICATE_FONT_OPTIONS: Array<{
     key: 'naskh-traditional',
     labelKu: 'نەسخی فەرمی بڕوانامە (کلاسیک)',
     labelEn: 'Traditional Certificate Serif',
-    cssFamily: "'Traditional Arabic', 'Amiri', 'Noto Naskh Arabic', 'Noto Sans Arabic Variable', Georgia, serif",
+    cssFamily:
+      "'Traditional Arabic', 'Amiri', 'Noto Naskh Arabic', 'Noto Sans Arabic Variable', Georgia, serif",
   },
   {
     key: 'classic-serif',
@@ -121,7 +132,8 @@ export const CERTIFICATE_FONT_OPTIONS: Array<{
     key: 'editorial-display',
     labelKu: 'دیسپڵەی سەردێڕ (Garamond / Serif)',
     labelEn: 'Editorial Display (Palatino / Garamond)',
-    cssFamily: "'Palatino Linotype', Garamond, Georgia, 'Noto Sans Arabic Variable', serif",
+    cssFamily:
+      "'Palatino Linotype', Garamond, Georgia, 'Noto Sans Arabic Variable', serif",
   },
   {
     key: 'modern-sans',
@@ -136,6 +148,27 @@ export function resolveFontFamily(key?: CertificateFontKey): string {
   return hit ? hit.cssFamily : CERTIFICATE_FONT_OPTIONS[0].cssFamily;
 }
 
+export const PAPER_SIZE_DIMENSIONS: Record<
+  CertificatePaperPreset,
+  {
+    landscape: { width: number; height: number; cssSize: string; label: string };
+    portrait: { width: number; height: number; cssSize: string; label: string };
+  }
+> = {
+  a4: {
+    landscape: { width: 1123, height: 794, cssSize: 'A4 landscape', label: 'A4 297×210mm' },
+    portrait: { width: 794, height: 1123, cssSize: 'A4 portrait', label: 'A4 210×297mm' },
+  },
+  a5: {
+    landscape: { width: 794, height: 560, cssSize: 'A5 landscape', label: 'A5 210×148mm' },
+    portrait: { width: 560, height: 794, cssSize: 'A5 portrait', label: 'A5 148×210mm' },
+  },
+  letter: {
+    landscape: { width: 1056, height: 816, cssSize: 'letter landscape', label: 'Letter 279×216mm' },
+    portrait: { width: 816, height: 1056, cssSize: 'letter portrait', label: 'Letter 216×279mm' },
+  },
+};
+
 export const CERTIFICATE_VARIABLE_TOKENS = [
   { token: '{{name}}', labelKu: 'ناوی بەشداربوو (پاسپۆرت)', labelEn: 'Participant Name' },
   { token: '{{department}}', labelKu: 'بەش / بەڕێوەبەرایەتی', labelEn: 'Department' },
@@ -147,6 +180,209 @@ export const CERTIFICATE_VARIABLE_TOKENS = [
   { token: '{{code}}', labelKu: 'کۆدی کارمەند', labelEn: 'Employee ID' },
   { token: '{{org}}', labelKu: 'ناوی دامەزراوە', labelEn: 'Organization' },
 ];
+
+export interface ResolvedLayerTextStyle {
+  visible: boolean;
+  x: number;
+  y: number;
+  width: number;
+  font: CertificateFontKey;
+  sizePx: number;
+  color: string;
+  bold: boolean;
+  italic: boolean;
+  align: 'center' | 'right' | 'left';
+  lineHeight: number;
+}
+
+export interface ResolvedLayerPlacement {
+  visible: boolean;
+  x: number;
+  y: number;
+  width: number;
+}
+
+export function getDefaultLayerLayouts(
+  orientation: 'landscape' | 'portrait',
+  preset: CertificateTemplatePreset,
+  config: CertificateConfig
+): {
+  org: ResolvedLayerTextStyle;
+  title: ResolvedLayerTextStyle;
+  subtitle: ResolvedLayerTextStyle;
+  name: ResolvedLayerTextStyle;
+  body: ResolvedLayerTextStyle;
+  footer: ResolvedLayerTextStyle;
+  serial: ResolvedLayerTextStyle;
+  logos: ResolvedLayerPlacement;
+  signatures: ResolvedLayerPlacement;
+  seal: ResolvedLayerPlacement;
+} {
+  const accent = config.accentColor || preset.defaultAccent;
+  const globalAlign = config.textAlign || 'center';
+  const isPortrait = orientation === 'portrait';
+
+  const makeTextLayer = (
+    key: 'org' | 'title' | 'subtitle' | 'name' | 'body' | 'footer' | 'serial',
+    fallback: ResolvedLayerTextStyle
+  ): ResolvedLayerTextStyle => {
+    const custom: CertificateTextBlockStyle | undefined = config.layers?.[key];
+    return {
+      visible: custom?.visible ?? fallback.visible,
+      x: custom?.x ?? fallback.x,
+      y: custom?.y ?? fallback.y,
+      width: custom?.width ?? fallback.width,
+      font: custom?.font ?? fallback.font,
+      sizePx: custom?.sizePx ?? fallback.sizePx,
+      color: custom?.color ?? fallback.color,
+      bold: custom?.bold ?? fallback.bold,
+      italic: custom?.italic ?? fallback.italic,
+      align: custom?.align ?? fallback.align,
+      lineHeight: custom?.lineHeight ?? fallback.lineHeight,
+    };
+  };
+
+  const makePlaceLayer = (
+    key: 'logos' | 'signatures' | 'seal',
+    fallback: ResolvedLayerPlacement
+  ): ResolvedLayerPlacement => {
+    const custom: CertificateLayerPlacement | undefined = config.layers?.[key];
+    return {
+      visible: custom?.visible ?? fallback.visible,
+      x: custom?.x ?? fallback.x,
+      y: custom?.y ?? fallback.y,
+      width: custom?.width ?? fallback.width,
+    };
+  };
+
+  return {
+    logos: makePlaceLayer('logos', {
+      visible: true,
+      x: 50,
+      y: isPortrait ? 10 : 12,
+      width: 84,
+    }),
+    org: makeTextLayer('org', {
+      visible: true,
+      x: 50,
+      y: isPortrait ? 18 : 21,
+      width: 82,
+      font: config.bodyFont || 'noto-arabic',
+      sizePx: 14,
+      color: accent,
+      bold: true,
+      italic: false,
+      align: globalAlign,
+      lineHeight: 1.4,
+    }),
+    title: makeTextLayer('title', {
+      visible: true,
+      x: 50,
+      y: isPortrait ? 27 : 31,
+      width: 84,
+      font: config.titleFont || 'noto-arabic',
+      sizePx: config.titleSizePx ?? 36,
+      color: config.titleColor || preset.defaultTitleColor,
+      bold: true,
+      italic: false,
+      align: globalAlign,
+      lineHeight: 1.25,
+    }),
+    subtitle: makeTextLayer('subtitle', {
+      visible: true,
+      x: 50,
+      y: isPortrait ? 35 : 41,
+      width: 78,
+      font: config.bodyFont || 'noto-arabic',
+      sizePx: 16,
+      color: config.bodyColor || preset.defaultBodyColor,
+      bold: false,
+      italic: false,
+      align: globalAlign,
+      lineHeight: 1.4,
+    }),
+    name: makeTextLayer('name', {
+      visible: true,
+      x: 50,
+      y: isPortrait ? 44 : 50,
+      width: 82,
+      font: config.nameFont || 'noto-arabic',
+      sizePx: config.nameSizePx ?? 42,
+      color: config.nameColor || preset.defaultNameColor,
+      bold: config.nameBold ?? true,
+      italic: config.nameItalic ?? false,
+      align: globalAlign,
+      lineHeight: 1.25,
+    }),
+    body: makeTextLayer('body', {
+      visible: true,
+      x: 50,
+      y: isPortrait ? 58 : 64,
+      width: 78,
+      font: config.bodyFont || 'noto-arabic',
+      sizePx: config.bodySizePx ?? 18,
+      color: config.bodyColor || preset.defaultBodyColor,
+      bold: false,
+      italic: false,
+      align: globalAlign,
+      lineHeight: 1.7,
+    }),
+    footer: makeTextLayer('footer', {
+      visible: true,
+      x: 50,
+      y: isPortrait ? 69 : 75,
+      width: 76,
+      font: config.bodyFont || 'noto-arabic',
+      sizePx: 13,
+      color: config.bodyColor || preset.defaultBodyColor,
+      bold: false,
+      italic: false,
+      align: globalAlign,
+      lineHeight: 1.45,
+    }),
+    signatures: makePlaceLayer('signatures', {
+      visible: true,
+      x: 42,
+      y: isPortrait ? 84 : 87,
+      width: 64,
+    }),
+    seal: makePlaceLayer('seal', {
+      visible: config.showSeal ?? true,
+      x: 84,
+      y: isPortrait ? 83 : 85,
+      width: 15,
+    }),
+    serial: makeTextLayer('serial', {
+      visible: true,
+      x: 84,
+      y: isPortrait ? 92 : 94,
+      width: 24,
+      font: 'modern-sans',
+      sizePx: 11,
+      color: '#475569',
+      bold: false,
+      italic: false,
+      align: 'center',
+      lineHeight: 1.35,
+    }),
+  };
+}
+
+export const LAYER_LABELS: Record<
+  CertificateLayerKey,
+  { ku: string; en: string; isText: boolean }
+> = {
+  logos: { ku: 'لۆگۆکان', en: 'Logos', isText: false },
+  org: { ku: 'ناوی دامەزراوە', en: 'Organization', isText: true },
+  title: { ku: 'سەردێڕی بڕوانامە', en: 'Main Title', isText: true },
+  subtitle: { ku: 'ژێرناونیشان', en: 'Subtitle', isText: true },
+  name: { ku: 'ناوی بەشداربوو', en: 'Recipient Name', isText: true },
+  body: { ku: 'دەقی ناوەڕۆک', en: 'Body Text', isText: true },
+  footer: { ku: 'دێڕی کۆتایی', en: 'Footer Note', isText: true },
+  signatures: { ku: 'ئیمزا ئەلکترۆنییەکان', en: 'Signatures', isText: false },
+  seal: { ku: 'مۆری فەرمی', en: 'Official Seal', isText: false },
+  serial: { ku: 'بەروار و زنجیرە', en: 'Date & Serial', isText: true },
+};
 
 export function getCertificateTextPreset(
   presetLang: 'ku' | 'en' | 'bilingual'
@@ -226,6 +462,18 @@ export function mergeCertificateDefaults(
   Pick<
     CertificateConfig,
     | 'templateId'
+    | 'backgroundMode'
+    | 'canvasBgColor'
+    | 'showFrame'
+    | 'framePaddingPx'
+    | 'contentScale'
+    | 'paperPreset'
+    | 'bgFit'
+    | 'bgScalePercent'
+    | 'bgOffsetX'
+    | 'bgOffsetY'
+    | 'showTitleUnderline'
+    | 'showNameUnderline'
     | 'bgOverlayOpacity'
     | 'orientation'
     | 'direction'
@@ -251,6 +499,7 @@ export function mergeCertificateDefaults(
     | 'bodyColor'
     | 'textAlign'
     | 'useCourseLogos'
+    | 'hiddenCourseLogoIds'
     | 'logoHeightPx'
     | 'showSeal'
     | 'sealLabel'
@@ -267,12 +516,28 @@ export function mergeCertificateDefaults(
           ?.session_date || ''
       : '';
 
+  const derivedBgMode =
+    cfg.backgroundMode ||
+    (cfg.activeCustomBgId ? 'custom-image' : 'template');
+
   return {
     ...cfg,
     templateId: preset.id,
+    backgroundMode: derivedBgMode,
+    canvasBgColor: cfg.canvasBgColor || preset.surfaceBg,
+    showFrame: cfg.showFrame ?? true,
+    framePaddingPx: cfg.framePaddingPx ?? 16,
+    contentScale: cfg.contentScale ?? 100,
+    paperPreset: cfg.paperPreset || 'a4',
+    bgFit: cfg.bgFit || 'cover',
+    bgScalePercent: cfg.bgScalePercent ?? 100,
+    bgOffsetX: cfg.bgOffsetX ?? 0,
+    bgOffsetY: cfg.bgOffsetY ?? 0,
+    showTitleUnderline: cfg.showTitleUnderline ?? true,
+    showNameUnderline: cfg.showNameUnderline ?? true,
     customBackgrounds: cfg.customBackgrounds || [],
     activeCustomBgId: cfg.activeCustomBgId ?? null,
-    bgOverlayOpacity: cfg.bgOverlayOpacity ?? 25,
+    bgOverlayOpacity: cfg.bgOverlayOpacity ?? 15,
     orientation: cfg.orientation || 'landscape',
     direction: cfg.direction || 'auto',
     accentColor: cfg.accentColor || preset.defaultAccent,
@@ -297,12 +562,14 @@ export function mergeCertificateDefaults(
     bodyColor: cfg.bodyColor || preset.defaultBodyColor,
     textAlign: cfg.textAlign || 'center',
     useCourseLogos: cfg.useCourseLogos ?? true,
+    hiddenCourseLogoIds: cfg.hiddenCourseLogoIds || [],
     logos: cfg.logos ?? course.logos ?? [],
     logoHeightPx: cfg.logoHeightPx ?? 64,
     signatures: cfg.signatures || [],
     showSeal: cfg.showSeal ?? true,
     sealLabel: cfg.sealLabel ?? 'OFFICIAL CERTIFICATE',
     sealImageUrl: cfg.sealImageUrl || '',
+    layers: cfg.layers || {},
   };
 }
 
@@ -331,4 +598,3 @@ export function resolveCertificateText(template: string, vars: CertificateRender
     .replace(/\{\{\s*code\s*\}\}/gi, vars.code)
     .replace(/\{\{\s*org\s*\}\}/gi, vars.org);
 }
-

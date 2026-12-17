@@ -13,7 +13,9 @@ import type {
   CertificateConfig,
   CertificateCustomBackground,
   CertificateFontKey,
+  CertificateLayerPlacement,
   CertificateSignature,
+  CertificateTextBlockStyle,
   CourseExtraInfoBox,
   CourseLogoItem,
   CourseRecord,
@@ -70,6 +72,47 @@ function safeColor(val: unknown): string | undefined {
   return undefined;
 }
 
+function clampFloat(val: unknown, min: number, max: number): number | undefined {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return undefined;
+  return Math.min(max, Math.max(min, Math.round(val * 10) / 10));
+}
+
+function sanitizePlacement(raw: unknown): CertificateLayerPlacement | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const rec = raw as Record<string, unknown>;
+  const out: CertificateLayerPlacement = {};
+  if (typeof rec.visible === 'boolean') out.visible = rec.visible;
+  const x = clampFloat(rec.x, 0, 100);
+  const y = clampFloat(rec.y, 0, 100);
+  const width = clampFloat(rec.width, 10, 100);
+  if (x !== undefined) out.x = x;
+  if (y !== undefined) out.y = y;
+  if (width !== undefined) out.width = width;
+  return out;
+}
+
+function sanitizeTextLayer(raw: unknown): CertificateTextBlockStyle | undefined {
+  const base = sanitizePlacement(raw);
+  if (!base || !raw || typeof raw !== 'object') return undefined;
+  const rec = raw as Record<string, unknown>;
+  const out: CertificateTextBlockStyle = { ...base };
+  if (typeof rec.font === 'string' && VALID_CERT_FONTS.has(rec.font as CertificateFontKey)) {
+    out.font = rec.font as CertificateFontKey;
+  }
+  const sizePx = clampNum(rec.sizePx, 8, 96);
+  if (sizePx !== undefined) out.sizePx = sizePx;
+  const col = safeColor(rec.color);
+  if (col) out.color = col;
+  if (typeof rec.bold === 'boolean') out.bold = rec.bold;
+  if (typeof rec.italic === 'boolean') out.italic = rec.italic;
+  if (rec.align === 'center' || rec.align === 'right' || rec.align === 'left') {
+    out.align = rec.align;
+  }
+  const lineHeight = clampFloat(rec.lineHeight, 1, 2.8);
+  if (lineHeight !== undefined) out.lineHeight = lineHeight;
+  return out;
+}
+
 export function sanitizeCertificateConfig(raw: unknown): CertificateConfig {
   if (!raw || typeof raw !== 'object') return {};
   const rec = raw as Record<string, unknown>;
@@ -78,6 +121,30 @@ export function sanitizeCertificateConfig(raw: unknown): CertificateConfig {
   if (typeof rec.templateId === 'string' && rec.templateId.trim()) {
     out.templateId = rec.templateId.trim().slice(0, 64);
   }
+  if (
+    rec.backgroundMode === 'template' ||
+    rec.backgroundMode === 'solid' ||
+    rec.backgroundMode === 'transparent' ||
+    rec.backgroundMode === 'custom-image'
+  ) {
+    out.backgroundMode = rec.backgroundMode;
+  }
+  out.canvasBgColor = safeColor(rec.canvasBgColor);
+  if (typeof rec.showFrame === 'boolean') out.showFrame = rec.showFrame;
+  out.framePaddingPx = clampNum(rec.framePaddingPx, 0, 80);
+  out.contentScale = clampNum(rec.contentScale, 60, 140);
+  if (rec.paperPreset === 'a4' || rec.paperPreset === 'a5' || rec.paperPreset === 'letter') {
+    out.paperPreset = rec.paperPreset;
+  }
+  if (rec.bgFit === 'cover' || rec.bgFit === 'contain' || rec.bgFit === 'fill') {
+    out.bgFit = rec.bgFit;
+  }
+  out.bgScalePercent = clampNum(rec.bgScalePercent, 40, 200);
+  out.bgOffsetX = clampFloat(rec.bgOffsetX, -60, 60);
+  out.bgOffsetY = clampFloat(rec.bgOffsetY, -60, 60);
+  if (typeof rec.showTitleUnderline === 'boolean') out.showTitleUnderline = rec.showTitleUnderline;
+  if (typeof rec.showNameUnderline === 'boolean') out.showNameUnderline = rec.showNameUnderline;
+
   if (typeof rec.activeCustomBgId === 'string' && rec.activeCustomBgId.trim()) {
     out.activeCustomBgId = rec.activeCustomBgId.trim().slice(0, 64);
   } else if (rec.activeCustomBgId === null) {
@@ -157,6 +224,12 @@ export function sanitizeCertificateConfig(raw: unknown): CertificateConfig {
   }
 
   if (typeof rec.useCourseLogos === 'boolean') out.useCourseLogos = rec.useCourseLogos;
+  if (Array.isArray(rec.hiddenCourseLogoIds)) {
+    out.hiddenCourseLogoIds = rec.hiddenCourseLogoIds
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map((v) => v.trim().slice(0, 64))
+      .slice(0, 10);
+  }
   if (Array.isArray(rec.logos)) {
     out.logos = sanitizeCourseLogos(rec.logos, 5);
   }
@@ -179,6 +252,7 @@ export function sanitizeCertificateConfig(raw: unknown): CertificateConfig {
         title: typeof sig.title === 'string' ? sig.title.slice(0, 120) : '',
         imageUrl,
         heightPx: clampNum(sig.heightPx, 24, 120),
+        visible: typeof sig.visible === 'boolean' ? sig.visible : undefined,
       });
     }
     out.signatures = sigs;
@@ -192,6 +266,22 @@ export function sanitizeCertificateConfig(raw: unknown): CertificateConfig {
     } else if (isSafeImageUrl(trimmed, 600_000)) {
       out.sealImageUrl = trimmed;
     }
+  }
+
+  if (rec.layers && typeof rec.layers === 'object') {
+    const rawLayers = rec.layers as Record<string, unknown>;
+    const cleanLayers: NonNullable<CertificateConfig['layers']> = {};
+    const textLayerKeys = ['org', 'title', 'subtitle', 'name', 'body', 'footer', 'serial'] as const;
+    for (const k of textLayerKeys) {
+      const parsed = sanitizeTextLayer(rawLayers[k]);
+      if (parsed) cleanLayers[k] = parsed;
+    }
+    const placementKeys = ['logos', 'signatures', 'seal'] as const;
+    for (const k of placementKeys) {
+      const parsed = sanitizePlacement(rawLayers[k]);
+      if (parsed) cleanLayers[k] = parsed;
+    }
+    out.layers = cleanLayers;
   }
 
   return out;
@@ -239,6 +329,7 @@ export function sanitizeCourseLogos(raw: unknown, maxCount = 3): CourseLogoItem[
           : `logo-${i + 1}`,
       url,
       alt: alt || undefined,
+      visible: typeof rec.visible === 'boolean' ? rec.visible : undefined,
     });
   }
   return out;

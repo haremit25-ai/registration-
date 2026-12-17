@@ -30,6 +30,7 @@ export interface CourseLogoItem {
   id: string;
   url: string;
   alt?: string;
+  visible?: boolean;
 }
 
 export type CertificateFontKey =
@@ -38,6 +39,43 @@ export type CertificateFontKey =
   | 'naskh-traditional'
   | 'modern-sans'
   | 'editorial-display';
+
+export type CertificateLayerKey =
+  | 'logos'
+  | 'org'
+  | 'title'
+  | 'subtitle'
+  | 'name'
+  | 'body'
+  | 'footer'
+  | 'signatures'
+  | 'seal'
+  | 'serial';
+
+export interface CertificateLayerPlacement {
+  visible?: boolean;
+  x?: number;
+  y?: number;
+  width?: number;
+}
+
+export interface CertificateTextBlockStyle extends CertificateLayerPlacement {
+  font?: CertificateFontKey;
+  sizePx?: number;
+  color?: string;
+  bold?: boolean;
+  italic?: boolean;
+  align?: 'center' | 'right' | 'left';
+  lineHeight?: number;
+}
+
+export type CertificateBackgroundMode =
+  | 'template'
+  | 'solid'
+  | 'transparent'
+  | 'custom-image';
+
+export type CertificatePaperPreset = 'a4' | 'a5' | 'letter';
 
 export interface CertificateCustomBackground {
   id: string;
@@ -51,10 +89,23 @@ export interface CertificateSignature {
   title: string;
   imageUrl: string;
   heightPx?: number;
+  visible?: boolean;
 }
 
 export interface CertificateConfig {
   templateId?: string;
+  backgroundMode?: CertificateBackgroundMode;
+  canvasBgColor?: string;
+  showFrame?: boolean;
+  framePaddingPx?: number;
+  contentScale?: number;
+  paperPreset?: CertificatePaperPreset;
+  bgFit?: 'cover' | 'contain' | 'fill';
+  bgScalePercent?: number;
+  bgOffsetX?: number;
+  bgOffsetY?: number;
+  showTitleUnderline?: boolean;
+  showNameUnderline?: boolean;
   customBackgrounds?: CertificateCustomBackground[];
   activeCustomBgId?: string | null;
   bgOverlayOpacity?: number;
@@ -82,12 +133,25 @@ export interface CertificateConfig {
   bodyColor?: string;
   textAlign?: 'center' | 'right' | 'left';
   useCourseLogos?: boolean;
+  hiddenCourseLogoIds?: string[];
   logos?: CourseLogoItem[];
   logoHeightPx?: number;
   signatures?: CertificateSignature[];
   showSeal?: boolean;
   sealLabel?: string;
   sealImageUrl?: string;
+  layers?: {
+    org?: CertificateTextBlockStyle;
+    title?: CertificateTextBlockStyle;
+    subtitle?: CertificateTextBlockStyle;
+    name?: CertificateTextBlockStyle;
+    body?: CertificateTextBlockStyle;
+    footer?: CertificateTextBlockStyle;
+    serial?: CertificateTextBlockStyle;
+    logos?: CertificateLayerPlacement;
+    signatures?: CertificateLayerPlacement;
+    seal?: CertificateLayerPlacement;
+  };
 }
 
 export interface CourseRecord {
