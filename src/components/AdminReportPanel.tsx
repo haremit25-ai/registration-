@@ -26,11 +26,12 @@ import type {
 
 export type ReportCompletionFilter =
   | 'all'
+  | 'present_day'
+  | 'absent_day'
   | 'completed'
   | 'partial'
   | 'on_time'
-  | 'late'
-  | 'absent_day';
+  | 'late';
 
 interface AdminReportPanelProps {
   lang: Lang;
@@ -70,8 +71,8 @@ export default function AdminReportPanel({
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
   const [deptFilter, setDeptFilter] = useState('all');
+  const [dayFilter, setDayFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<ReportCompletionFilter>('all');
-  const [dayIdFilter, setDayIdFilter] = useState<string>(sessions[0]?.id || '');
 
   // Report section visibility options
   const [includePhone, setIncludePhone] = useState(true);
@@ -102,12 +103,23 @@ export default function AdminReportPanel({
     return () => {
       active = false;
     };
-  }, [course.timezone, lang, statusFilter, deptFilter, dayIdFilter]);
+  }, [course.timezone, lang, statusFilter, deptFilter, dayFilter]);
 
-  const effectiveDayId = useMemo(() => {
-    if (sessions.some((s) => s.id === dayIdFilter)) return dayIdFilter;
-    return sessions[0]?.id || '';
-  }, [sessions, dayIdFilter]);
+  const activeDayFilter = useMemo(() => {
+    if (dayFilter === 'all') return 'all';
+    return sessions.some((s) => s.id === dayFilter) ? dayFilter : 'all';
+  }, [sessions, dayFilter]);
+
+  const visibleSessions = useMemo(
+    () =>
+      activeDayFilter === 'all'
+        ? sessions
+        : sessions.filter((s) => s.id === activeDayFilter),
+    [sessions, activeDayFilter]
+  );
+
+  const targetDayForAbsent =
+    activeDayFilter !== 'all' ? activeDayFilter : sessions[0]?.id || '';
 
   const totalSessions = sessions.length;
 
@@ -125,6 +137,16 @@ export default function AdminReportPanel({
         if (!hit) return false;
       }
 
+      const visibleRecs = visibleSessions
+        .map((s) => emp.bySessionId.get(s.id))
+        .filter((r): r is AttendanceLogItem => Boolean(r));
+
+      if (statusFilter === 'present_day') {
+        return visibleRecs.length > 0;
+      }
+      if (statusFilter === 'absent_day' && targetDayForAbsent) {
+        return !emp.bySessionId.has(targetDayForAbsent);
+      }
       if (statusFilter === 'completed') {
         return totalSessions > 0 && emp.attendedCount >= totalSessions;
       }
@@ -132,35 +154,43 @@ export default function AdminReportPanel({
         return totalSessions > 0 && emp.attendedCount > 0 && emp.attendedCount < totalSessions;
       }
       if (statusFilter === 'on_time') {
-        const recs = Array.from(emp.bySessionId.values());
-        return recs.length > 0 && recs.every((r) => r.status === 'on_time');
+        return visibleRecs.length > 0 && visibleRecs.every((r) => r.status === 'on_time');
       }
       if (statusFilter === 'late') {
-        return Array.from(emp.bySessionId.values()).some((r) => r.status === 'late');
-      }
-      if (statusFilter === 'absent_day' && effectiveDayId) {
-        return !emp.bySessionId.has(effectiveDayId);
+        return visibleRecs.some((r) => r.status === 'late');
       }
       return true;
     });
-  }, [matrixRows, deptFilter, searchQuery, statusFilter, effectiveDayId, totalSessions]);
+  }, [
+    matrixRows,
+    deptFilter,
+    searchQuery,
+    statusFilter,
+    visibleSessions,
+    targetDayForAbsent,
+    totalSessions,
+  ]);
 
   const filteredEmpIds = useMemo(
     () => new Set(filteredEmployees.map((e) => e.employeeId)),
     [filteredEmployees]
   );
 
-  const filteredLogs = useMemo(
-    () => logs.filter((l) => filteredEmpIds.has(l.employee_id)),
-    [logs, filteredEmpIds]
-  );
+  const filteredLogs = useMemo(() => {
+    const visibleIds = new Set(visibleSessions.map((s) => s.id));
+    return logs.filter(
+      (l) => filteredEmpIds.has(l.employee_id) && visibleIds.has(l.session_id)
+    );
+  }, [logs, filteredEmpIds, visibleSessions]);
 
   // Summary metrics over filtered pool
   const reportStats = useMemo(() => {
     const participants = filteredEmployees.length;
     const completers =
-      totalSessions > 0
-        ? filteredEmployees.filter((e) => e.attendedCount >= totalSessions).length
+      visibleSessions.length > 0
+        ? filteredEmployees.filter((emp) =>
+            visibleSessions.every((s) => emp.bySessionId.has(s.id))
+          ).length
         : 0;
     const totalCheckins = filteredLogs.length;
     const onTimeCount = filteredLogs.filter((l) => l.status === 'on_time').length;
@@ -178,12 +208,12 @@ export default function AdminReportPanel({
       excusedCount,
       onTimeRate,
     };
-  }, [filteredEmployees, filteredLogs, totalSessions]);
+  }, [filteredEmployees, filteredLogs, visibleSessions]);
 
   // Per-day breakdown over filtered pool
   const dayBreakdown = useMemo(() => {
     const poolCount = filteredEmployees.length;
-    return sessions.map((sess) => {
+    return visibleSessions.map((sess) => {
       let present = 0;
       let onTime = 0;
       let late = 0;
@@ -202,10 +232,11 @@ export default function AdminReportPanel({
       const rate = poolCount > 0 ? Math.round((present / poolCount) * 100) : 0;
       return { sess, present, onTime, late, excused, absent, rate };
     });
-  }, [sessions, filteredEmployees]);
+  }, [visibleSessions, filteredEmployees]);
 
   // Per-department breakdown over filtered pool
   const departmentBreakdown = useMemo(() => {
+    const visibleIds = new Set(visibleSessions.map((s) => s.id));
     const map = new Map<
       string,
       {
@@ -234,10 +265,14 @@ export default function AdminReportPanel({
         map.set(emp.department, entry);
       }
       entry.employees += 1;
-      if (totalSessions > 0 && emp.attendedCount >= totalSessions) {
+      if (
+        visibleSessions.length > 0 &&
+        visibleSessions.every((s) => emp.bySessionId.has(s.id))
+      ) {
         entry.completers += 1;
       }
-      for (const rec of emp.bySessionId.values()) {
+      for (const [sid, rec] of emp.bySessionId.entries()) {
+        if (!visibleIds.has(sid)) continue;
         entry.checkins += 1;
         if (rec.status === 'on_time') entry.onTime += 1;
         else if (rec.status === 'late') entry.late += 1;
@@ -246,7 +281,7 @@ export default function AdminReportPanel({
     }
 
     return Array.from(map.values()).sort((a, b) => b.employees - a.employees);
-  }, [filteredEmployees, totalSessions]);
+  }, [filteredEmployees, visibleSessions]);
 
   const formatRecordCell = (rec?: AttendanceLogItem): string => {
     if (!rec) return lang === 'ku' ? 'ئامادەنەبوو' : 'Absent';
@@ -276,18 +311,25 @@ export default function AdminReportPanel({
     if (deptFilter !== 'all') {
       parts.push(`${dict.departmentLabel}: ${deptFilter}`);
     }
+    if (activeDayFilter !== 'all') {
+      const dayObj = sessions.find((s) => s.id === activeDayFilter);
+      if (dayObj) {
+        parts.push(`${dict.dayPrefix} ${dayObj.day_number} (${dayObj.session_date})`);
+      }
+    }
     if (statusFilter !== 'all') {
       const labelMap: Record<Exclude<ReportCompletionFilter, 'all'>, string> = {
-        completed: lang === 'ku' ? 'تەواوکردنی هەموو ڕۆژەکان' : 'Completed All Days',
-        partial: lang === 'ku' ? 'بەشداری بەشەکی' : 'Partial Attendance',
-        on_time: lang === 'ku' ? 'تەنها کاتپارێزەکان' : 'All On-Time',
-        late: lang === 'ku' ? 'دواکەوتووان' : 'Has Late Check-In',
+        present_day: lang === 'ku' ? 'ئامادەبووان' : 'Present',
         absent_day: (() => {
-          const dayObj = sessions.find((s) => s.id === effectiveDayId);
+          const dayObj = sessions.find((s) => s.id === targetDayForAbsent);
           return lang === 'ku'
             ? `ئامادەنەبووان لە (${dayObj ? `${dict.dayPrefix} ${dayObj.day_number}` : ''})`
             : `Absent on ${dayObj ? `Day ${dayObj.day_number}` : ''}`;
         })(),
+        completed: lang === 'ku' ? 'تەواوکردنی هەموو ڕۆژەکان' : 'Completed All Days',
+        partial: lang === 'ku' ? 'بەشداری بەشەکی' : 'Partial Attendance',
+        on_time: lang === 'ku' ? 'تەنها کاتپارێزەکان' : 'All On-Time',
+        late: lang === 'ku' ? 'دواکەوتووان' : 'Has Late Check-In',
       };
       parts.push(labelMap[statusFilter]);
     }
@@ -295,7 +337,16 @@ export default function AdminReportPanel({
       parts.push(`"${searchQuery.trim()}"`);
     }
     return parts.join(' • ');
-  }, [deptFilter, statusFilter, searchQuery, sessions, effectiveDayId, dict, lang]);
+  }, [
+    deptFilter,
+    activeDayFilter,
+    statusFilter,
+    searchQuery,
+    sessions,
+    targetDayForAbsent,
+    dict,
+    lang,
+  ]);
 
   const exportFullReportCsv = () => {
     const rows: string[][] = [
@@ -351,26 +402,31 @@ export default function AdminReportPanel({
         dict.departmentLabel,
         ...(includePhone ? [dict.phoneLabel] : []),
         dict.employeeCodeLabel,
-        ...sessions.map((s) => `${dict.dayPrefix} ${s.day_number} (${s.session_date})`),
+        ...visibleSessions.map((s) => `${dict.dayPrefix} ${s.day_number} (${s.session_date})`),
         lang === 'ku' ? 'کۆی ئامادەبوون' : 'Total',
         lang === 'ku' ? 'ئەنجام' : 'Completion',
       ],
-      ...filteredEmployees.map((emp, idx) => [
-        String(idx + 1),
-        emp.fullName,
-        emp.department,
-        ...(includePhone ? [emp.phone] : []),
-        emp.employeeCode || '',
-        ...sessions.map((s) => formatRecordCell(emp.bySessionId.get(s.id))),
-        `${emp.attendedCount}/${totalSessions}`,
-        totalSessions > 0 && emp.attendedCount >= totalSessions
-          ? lang === 'ku'
-            ? 'تەواوکەر'
-            : 'Completed'
-          : lang === 'ku'
-            ? 'بەشەکی'
-            : 'Partial',
-      ]),
+      ...filteredEmployees.map((emp, idx) => {
+        const visibleAttended = visibleSessions.filter((s) =>
+          emp.bySessionId.has(s.id)
+        ).length;
+        return [
+          String(idx + 1),
+          emp.fullName,
+          emp.department,
+          ...(includePhone ? [emp.phone] : []),
+          emp.employeeCode || '',
+          ...visibleSessions.map((s) => formatRecordCell(emp.bySessionId.get(s.id))),
+          `${visibleAttended}/${visibleSessions.length}`,
+          visibleSessions.length > 0 && visibleAttended >= visibleSessions.length
+            ? lang === 'ku'
+              ? 'تەواوکەر'
+              : 'Completed'
+            : lang === 'ku'
+              ? 'بەشەکی'
+              : 'Partial',
+        ];
+      }),
     ];
 
     downloadCsvFile(`${course.slug}-full-report.csv`, rows);
@@ -523,11 +579,42 @@ export default function AdminReportPanel({
           </select>
 
           <select
+            value={activeDayFilter}
+            onChange={(e) => setDayFilter(e.target.value)}
+            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700"
+          >
+            <option value="all">{dict.allDays}</option>
+            {sessions.map((s) => (
+              <option key={s.id} value={s.id}>
+                {dict.dayPrefix} {s.day_number} ({s.session_date})
+              </option>
+            ))}
+          </select>
+
+          <select
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as ReportCompletionFilter)}
+            onChange={(e) => {
+              const next = e.target.value as ReportCompletionFilter;
+              setStatusFilter(next);
+              if (next === 'absent_day' && activeDayFilter === 'all' && sessions[0]) {
+                setDayFilter(sessions[0].id);
+              }
+            }}
             className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700"
           >
             <option value="all">{lang === 'ku' ? 'هەموو بەشداربووان' : 'All Participants'}</option>
+            <option value="present_day">
+              {activeDayFilter !== 'all'
+                ? lang === 'ku'
+                  ? 'ئامادەبووان (لەم ڕۆژەدا)'
+                  : 'Present on Selected Day'
+                : lang === 'ku'
+                  ? 'ئامادەبووان (لانیکەم یەک ڕۆژ)'
+                  : 'Attended Any Day'}
+            </option>
+            <option value="absent_day">
+              {lang === 'ku' ? 'ئامادەنەبووان لە ڕۆژی دیاریکراودا' : 'Absent on Selected Day'}
+            </option>
             <option value="completed">
               {lang === 'ku' ? 'تەواوکارانی هەموو ڕۆژەکان (100%)' : 'Completed All Days (100%)'}
             </option>
@@ -535,29 +622,12 @@ export default function AdminReportPanel({
               {lang === 'ku' ? 'بەشداری بەشەکی (نوقسان)' : 'Partial Attendance'}
             </option>
             <option value="on_time">
-              {lang === 'ku' ? 'بێ دواکەوتن (لە کاتی خۆیدا)' : 'All Check-ins On-Time'}
+              {lang === 'ku' ? 'بێ دواکەوتن (لە کاتی خۆیدا)' : 'On-Time Only'}
             </option>
             <option value="late">
-              {lang === 'ku' ? 'دواکەوتووەکان' : 'Had Late Check-in'}
-            </option>
-            <option value="absent_day">
-              {lang === 'ku' ? 'ئامادەنەبووان لە ڕۆژێکی دیاریکراودا' : 'Absent on Selected Day'}
+              {lang === 'ku' ? 'دواکەوتووەکان' : 'Late Check-in'}
             </option>
           </select>
-
-          {statusFilter === 'absent_day' && sessions.length > 0 && (
-            <select
-              value={effectiveDayId}
-              onChange={(e) => setDayIdFilter(e.target.value)}
-              className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900"
-            >
-              {sessions.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {dict.dayPrefix} {s.day_number} ({s.session_date})
-                </option>
-              ))}
-            </select>
-          )}
         </div>
 
         {/* Report Display Toggles */}
@@ -850,7 +920,7 @@ export default function AdminReportPanel({
                   {includePhone && (
                     <th className="px-3 py-2.5 text-start">{dict.phoneLabel}</th>
                   )}
-                  {sessions.map((s) => (
+                  {visibleSessions.map((s) => (
                     <th key={s.id} className="px-3 py-2.5 text-center whitespace-nowrap">
                       <div>
                         {dict.dayPrefix} {s.day_number}
@@ -869,7 +939,7 @@ export default function AdminReportPanel({
                 {filteredEmployees.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={(includePhone ? 5 : 4) + sessions.length}
+                      colSpan={(includePhone ? 5 : 4) + visibleSessions.length}
                       className="px-4 py-10 text-center text-slate-400"
                     >
                       {lang === 'ku'
@@ -879,8 +949,11 @@ export default function AdminReportPanel({
                   </tr>
                 ) : (
                   filteredEmployees.map((emp, idx) => {
+                    const visibleAttended = visibleSessions.filter((s) =>
+                      emp.bySessionId.has(s.id)
+                    ).length;
                     const completed =
-                      totalSessions > 0 && emp.attendedCount >= totalSessions;
+                      visibleSessions.length > 0 && visibleAttended >= visibleSessions.length;
                     return (
                       <tr key={emp.employeeId} className="hover:bg-slate-50/60">
                         <td className="px-3 py-2.5 text-slate-400 tabular-nums font-semibold">
@@ -900,7 +973,7 @@ export default function AdminReportPanel({
                             {emp.phone}
                           </td>
                         )}
-                        {sessions.map((s) => {
+                        {visibleSessions.map((s) => {
                           const rec = emp.bySessionId.get(s.id);
                           return (
                             <td key={s.id} className="px-2.5 py-2.5 text-center">
@@ -923,7 +996,7 @@ export default function AdminReportPanel({
                             }`}
                           >
                             {completed && <CheckCircle2 className="h-3 w-3" />}
-                            {emp.attendedCount}/{totalSessions}
+                            {visibleAttended}/{visibleSessions.length}
                           </span>
                         </td>
                       </tr>
