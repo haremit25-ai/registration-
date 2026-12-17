@@ -24,12 +24,56 @@ function normalizeUsername(raw: string): string {
   return raw.trim().toLowerCase().replace(/\s+/g, '');
 }
 
-async function readSessionState() {
+function normalizeBaseUrl(raw?: string | null): string {
+  const trimmed = raw?.trim() || '';
+  if (!trimmed) return '';
+  let normalized = trimmed;
+  if (!/^https?:\/\//i.test(normalized)) {
+    normalized = `https://${normalized}`;
+  }
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return `${parsed.protocol}//${parsed.host}`.replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+function resolveVercelBaseUrl(request: NextRequest, storedSiteUrl?: string | null): string {
+  const saved = normalizeBaseUrl(storedSiteUrl);
+  if (saved) return saved;
+
+  const envExplicit = normalizeBaseUrl(
+    process.env.NEXT_PUBLIC_SITE_URL ||
+      process.env.NEXT_PUBLIC_APP_URL ||
+      process.env.SITE_URL
+  );
+  if (envExplicit) return envExplicit;
+
+  const prodVercel = normalizeBaseUrl(process.env.VERCEL_PROJECT_PRODUCTION_URL);
+  if (prodVercel) return prodVercel;
+
+  const host =
+    request.headers.get('x-forwarded-host') || request.headers.get('host') || '';
+  if (host && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)) {
+    const proto = request.headers.get('x-forwarded-proto') || 'https';
+    const headerUrl = normalizeBaseUrl(`${proto}://${host}`);
+    if (headerUrl) return headerUrl;
+  }
+
+  const branchVercel = normalizeBaseUrl(process.env.VERCEL_URL);
+  if (branchVercel) return branchVercel;
+
+  return '';
+}
+
+async function readSessionState(request: NextRequest) {
   const pool = getPool();
   const [session, dbRes, usersRes] = await Promise.all([
     getAdminSession(),
     pool.query(
-      `SELECT admin_name, organization_name_ku, organization_name_en FROM public.admin_settings WHERE id = 1`
+      `SELECT admin_name, organization_name_ku, organization_name_en, site_url FROM public.admin_settings WHERE id = 1`
     ),
     pool.query(`SELECT count(*)::int AS cnt FROM public.admin_users WHERE is_active = true`),
   ]);
@@ -38,6 +82,8 @@ async function readSessionState() {
   const userCount = Number(usersRes.rows[0]?.cnt ?? 0);
   const envPasswordManaged = Boolean(process.env.ADMIN_PASSWORD);
   const setupRequired = !row && userCount === 0 && !envPasswordManaged;
+  const savedSiteUrl = row?.site_url ? String(row.site_url) : '';
+  const vercelUrl = resolveVercelBaseUrl(request, savedSiteUrl);
 
   return {
     authenticated: Boolean(session),
@@ -52,18 +98,24 @@ async function readSessionState() {
     organizationNameEn: row
       ? String(row.organization_name_en)
       : 'Training Attendance System',
+    siteUrl: savedSiteUrl,
+    vercelUrl,
   };
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   await connection();
   try {
-    return NextResponse.json(await readSessionState());
+    return NextResponse.json(await readSessionState(request), {
+      headers: { 'Cache-Control': 'no-store' },
+    });
   } catch (error) {
     if (isUndefinedTableError(error)) {
       try {
         await ensureSchemaReady();
-        return NextResponse.json(await readSessionState());
+        return NextResponse.json(await readSessionState(request), {
+          headers: { 'Cache-Control': 'no-store' },
+        });
       } catch (retryError) {
         console.error('Admin session GET auto-init failed:', retryError);
       }
@@ -77,7 +129,7 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   try {
     const body = (await request.json()) as {
-      action?: 'setup' | 'login' | 'logout' | 'update_security';
+      action?: 'setup' | 'login' | 'logout' | 'update_security' | 'update_site_url';
       username?: string;
       password?: string;
       currentPassword?: string;
@@ -85,6 +137,7 @@ export async function POST(request: NextRequest) {
       adminName?: string;
       organizationNameKu?: string;
       organizationNameEn?: string;
+      siteUrl?: string;
     };
 
     const pool = getPool();
@@ -264,6 +317,43 @@ export async function POST(request: NextRequest) {
       const res = NextResponse.json({ ok: true, authenticated: true });
       attachAdminCookie(res, token);
       return res;
+    }
+
+    if (body.action === 'update_site_url') {
+      const session = await getAdminSession();
+      if (!session) {
+        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      }
+      const rawSite = body.siteUrl?.trim() || '';
+      const cleaned = rawSite ? normalizeBaseUrl(rawSite) : '';
+      if (rawSite && !cleaned) {
+        return NextResponse.json(
+          { error: 'Please enter a valid URL starting with https://' },
+          { status: 400 }
+        );
+      }
+      const saveSiteUrl = async () => {
+        await pool.query(
+          `INSERT INTO public.admin_settings (id, admin_name, password_hash, site_url, updated_at)
+           VALUES (1, 'Admin', $1, $2, now())
+           ON CONFLICT (id) DO UPDATE SET
+             site_url = EXCLUDED.site_url,
+             updated_at = now()`,
+          [hashPassword('changeme123'), cleaned || null]
+        );
+      };
+      try {
+        await saveSiteUrl();
+      } catch (err) {
+        if (isUndefinedTableError(err)) {
+          await ensureSchemaReady();
+          await saveSiteUrl();
+        } else {
+          throw err;
+        }
+      }
+      const vercelUrl = resolveVercelBaseUrl(request, cleaned || null);
+      return NextResponse.json({ ok: true, siteUrl: cleaned, vercelUrl });
     }
 
     if (body.action === 'update_security') {

@@ -19,3 +19,4 @@ FROM (
     ('خزمەتگوزاری و لۆجستیک')
 ) AS v(name)
 WHERE NOT EXISTS (SELECT 1 FROM public.departments);
+

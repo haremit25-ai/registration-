@@ -3,6 +3,35 @@ export type Lang = 'ku' | 'en';
 export type AttendanceStatus = 'on_time' | 'late' | 'excused';
 export type CheckInMethod = 'qr' | 'manual_admin';
 
+export type InfoBoxIconName =
+  | 'info'
+  | 'map-pin'
+  | 'user'
+  | 'users'
+  | 'clock'
+  | 'calendar'
+  | 'phone'
+  | 'building'
+  | 'award'
+  | 'sparkles'
+  | 'check-circle'
+  | 'shield'
+  | 'book-open'
+  | 'bell';
+
+export interface CourseExtraInfoBox {
+  id: string;
+  icon: InfoBoxIconName;
+  text_ku: string;
+  text_en?: string;
+}
+
+export interface CourseLogoItem {
+  id: string;
+  url: string;
+  alt?: string;
+}
+
 export interface CourseRecord {
   id: string;
   slug: string;
@@ -19,6 +48,8 @@ export interface CourseRecord {
   enforce_time_window: boolean;
   require_daily_pin: boolean;
   hide_day_selector: boolean;
+  extra_info_boxes: CourseExtraInfoBox[];
+  logos: CourseLogoItem[];
   is_active: boolean;
   is_default: boolean;
   created_at: string;

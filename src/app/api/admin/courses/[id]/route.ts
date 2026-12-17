@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import type { CourseExtraInfoBox, CourseLogoItem } from '@/lib/types';
 import { updateCourseAndSessions } from '@/lib/attendance-repo';
 import { getAdminSession } from '@/lib/auth';
 import { getPool } from '@/lib/db';
@@ -28,6 +29,8 @@ export async function PATCH(
       enforceTimeWindow?: boolean;
       requireDailyPin?: boolean;
       hideDaySelector?: boolean;
+      extraInfoBoxes?: CourseExtraInfoBox[];
+      logos?: CourseLogoItem[];
       isActive?: boolean;
       isDefault?: boolean;
       sessions?: Array<{
@@ -64,6 +67,8 @@ export async function PATCH(
         enforceTimeWindow: Boolean(body.enforceTimeWindow),
         requireDailyPin: Boolean(body.requireDailyPin),
         hideDaySelector: Boolean(body.hideDaySelector),
+        extraInfoBoxes: Array.isArray(body.extraInfoBoxes) ? body.extraInfoBoxes : [],
+        logos: Array.isArray(body.logos) ? body.logos : [],
         isActive: body.isActive ?? true,
         isDefault: Boolean(body.isDefault),
         sessions: body.sessions!.map((s, idx) => ({

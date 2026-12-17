@@ -10,9 +10,13 @@ CREATE TABLE IF NOT EXISTS public.admin_settings (
   password_hash text NOT NULL,
   organization_name_ku text NOT NULL DEFAULT 'سیستەمی تۆمارکردنی ئامادەبووانی خول',
   organization_name_en text NOT NULL DEFAULT 'Training Attendance System',
+  site_url text,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.admin_settings
+  ADD COLUMN IF NOT EXISTS site_url text;
 
 -- 2. Multi-admin login accounts
 CREATE TABLE IF NOT EXISTS public.admin_users (
@@ -46,6 +50,8 @@ CREATE TABLE IF NOT EXISTS public.courses (
   enforce_time_window boolean NOT NULL DEFAULT false,
   require_daily_pin boolean NOT NULL DEFAULT false,
   hide_day_selector boolean NOT NULL DEFAULT false,
+  extra_info_boxes jsonb NOT NULL DEFAULT '[]'::jsonb,
+  logos jsonb NOT NULL DEFAULT '[]'::jsonb,
   is_active boolean NOT NULL DEFAULT true,
   is_default boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -53,7 +59,9 @@ CREATE TABLE IF NOT EXISTS public.courses (
 );
 
 ALTER TABLE public.courses
-  ADD COLUMN IF NOT EXISTS hide_day_selector boolean NOT NULL DEFAULT false;
+  ADD COLUMN IF NOT EXISTS hide_day_selector boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS extra_info_boxes jsonb NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS logos jsonb NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_courses_single_default
   ON public.courses (is_default)

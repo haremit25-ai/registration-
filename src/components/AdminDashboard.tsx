@@ -5,7 +5,10 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import QRCode from 'qrcode';
 import {
+  ArrowLeft,
+  ArrowRight,
   Award,
+  Building2,
   Calendar,
   Check,
   CheckCircle2,
@@ -17,8 +20,10 @@ import {
   EyeOff,
   FileSpreadsheet,
   Globe,
+  ImagePlus,
   KeyRound,
   LayoutDashboard,
+  Link2,
   Loader2,
   Lock,
   LogOut,
@@ -37,13 +42,18 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { CourseLogoBar } from '@/components/CourseLogoBar';
+import { INFO_BOX_ICON_OPTIONS, InfoBoxIcon } from '@/components/InfoBoxIcon';
 import { t } from '@/lib/i18n';
 import { formatTimeShort, toAsciiDigits } from '@/lib/kurdish-helpers';
 import type {
   AttendanceLogItem,
   AttendanceStatus,
+  CourseExtraInfoBox,
+  CourseLogoItem,
   CourseRecord,
   CourseSessionAdmin,
+  InfoBoxIconName,
   Lang,
 } from '@/lib/types';
 
@@ -54,6 +64,45 @@ interface SessionState {
   adminName: string;
   organizationNameKu: string;
   organizationNameEn: string;
+  siteUrl?: string;
+  vercelUrl?: string;
+}
+
+function resizeLogoImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Failed to read image file'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file'));
+      img.onload = () => {
+        const maxSide = 400;
+        let width = img.naturalWidth || 200;
+        let height = img.naturalHeight || 200;
+        if (width > maxSide || height > maxSide) {
+          const ratio = Math.min(maxSide / width, maxSide / height);
+          width = Math.max(1, Math.round(width * ratio));
+          height = Math.max(1, Math.round(height * ratio));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas unavailable'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        let dataUrl = canvas.toDataURL('image/png');
+        if (dataUrl.length > 420_000) {
+          dataUrl = canvas.toDataURL('image/webp', 0.86);
+        }
+        resolve(dataUrl);
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 interface AdminCourseBundle {
@@ -175,6 +224,17 @@ export default function AdminDashboard() {
   const [newAdminPassword, setNewAdminPassword] = useState('');
   const [addingAdminUser, setAddingAdminUser] = useState(false);
 
+  // Departments management
+  const [departmentsList, setDepartmentsList] = useState<Array<{ id: string; name: string }>>([]);
+  const [newDeptName, setNewDeptName] = useState('');
+  const [savingDept, setSavingDept] = useState(false);
+
+  // Vercel domain & hero branding draft helpers
+  const [siteUrlDraft, setSiteUrlDraft] = useState('');
+  const [savingSiteUrl, setSavingSiteUrl] = useState(false);
+  const [logoUrlInput, setLogoUrlInput] = useState('');
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+
   const dict = t(lang);
   const isRtl = lang === 'ku';
 
@@ -220,6 +280,7 @@ export default function AdminDashboard() {
       setSecAdminName(json.adminName);
       setSecOrgKu(json.organizationNameKu);
       setSecOrgEn(json.organizationNameEn);
+      setSiteUrlDraft(json.siteUrl || json.vercelUrl || '');
     } catch (err) {
       console.error(err);
     } finally {
@@ -286,6 +347,7 @@ export default function AdminDashboard() {
         setSecAdminName(json.adminName);
         setSecOrgKu(json.organizationNameKu);
         setSecOrgEn(json.organizationNameEn);
+        setSiteUrlDraft(json.siteUrl || json.vercelUrl || '');
       } catch (err) {
         console.error(err);
       } finally {
@@ -303,13 +365,20 @@ export default function AdminDashboard() {
     let active = true;
     async function loadInitial() {
       try {
-        const [res, usersRes] = await Promise.all([
+        const [res, usersRes, deptsRes] = await Promise.all([
           fetch('/api/admin/courses', { cache: 'no-store' }),
           fetch('/api/admin/users', { cache: 'no-store' }),
+          fetch('/api/admin/departments', { cache: 'no-store' }),
         ]);
         if (usersRes.ok && active) {
           const usersJson = (await usersRes.json()) as { users: AdminUserRow[] };
           setAdminUsers(usersJson.users || []);
+        }
+        if (deptsRes.ok && active) {
+          const deptsJson = (await deptsRes.json()) as {
+            departments: Array<{ id: string; name: string }>;
+          };
+          setDepartmentsList(deptsJson.departments || []);
         }
         if (!res.ok || !active) return;
         const json = (await res.json()) as { courses: AdminCourseBundle[] };
@@ -438,17 +507,19 @@ export default function AdminDashboard() {
     [courses, selectedCourseId]
   );
 
+  const effectiveBaseOrigin = (sessionState?.vercelUrl || originUrl || '').replace(/\/+$/, '');
+
   const qrUrl = useMemo(() => {
-    if (!originUrl || !selectedCourseBundle) return '';
+    if (!effectiveBaseOrigin || !selectedCourseBundle) return '';
     const base =
       qrTargetMode === 'root' && selectedCourseBundle.course.is_default
-        ? `${originUrl}/`
-        : `${originUrl}/c/${selectedCourseBundle.course.slug}`;
+        ? `${effectiveBaseOrigin}/`
+        : `${effectiveBaseOrigin}/c/${selectedCourseBundle.course.slug}`;
     if (qrDayFilter !== 'auto') {
       return `${base}?day=${qrDayFilter}`;
     }
     return base;
-  }, [originUrl, selectedCourseBundle, qrTargetMode, qrDayFilter]);
+  }, [effectiveBaseOrigin, selectedCourseBundle, qrTargetMode, qrDayFilter]);
 
   useEffect(() => {
     if (!qrUrl) return;
@@ -840,6 +911,233 @@ export default function AdminDashboard() {
     }
   };
 
+  const handleAddDepartment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newDeptName.trim();
+    if (trimmed.length < 2) return;
+    setSavingDept(true);
+    try {
+      const res = await fetch('/api/admin/departments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: trimmed }),
+      });
+      if (res.status === 401) {
+        router.replace('/admin/login');
+        return;
+      }
+      const json = (await res.json()) as {
+        department?: { id: string; name: string };
+        created?: boolean;
+        error?: string;
+      };
+      if (!res.ok) {
+        showToast(
+          json.error ||
+            (lang === 'ku' ? 'زیادکردنی بەش سەرکەوتوو نەبوو' : 'Failed to add department')
+        );
+        return;
+      }
+      if (json.department) {
+        setDepartmentsList((prev) =>
+          prev.some((d) => d.id === json.department!.id)
+            ? prev
+            : [...prev, json.department!]
+        );
+      }
+      setNewDeptName('');
+      showToast(
+        json.created === false
+          ? lang === 'ku'
+            ? 'ئەم بەشە پێشتر لە لیستەکەدا هەیە'
+            : 'Department already exists'
+          : lang === 'ku'
+            ? 'بەشەکە بە سەرکەوتوویی زیادکرا'
+            : 'Department added'
+      );
+      try {
+        const bc = new BroadcastChannel('ta_attendance_sync');
+        bc.postMessage({ type: 'course_updated' });
+        bc.close();
+      } catch {
+        // ignore
+      }
+    } finally {
+      setSavingDept(false);
+    }
+  };
+
+  const handleDeleteDepartment = async (id: string, name: string) => {
+    const okConfirm = window.confirm(
+      lang === 'ku'
+        ? `دڵنیایت لە سڕینەوەی بەشی (${name}) لە لیستی فۆرمی تۆمارکردن؟`
+        : `Remove "${name}" from the registration form list?`
+    );
+    if (!okConfirm) return;
+    const res = await fetch(`/api/admin/departments?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (res.status === 401) {
+      router.replace('/admin/login');
+      return;
+    }
+    if (res.ok) {
+      setDepartmentsList((prev) => prev.filter((d) => d.id !== id));
+      showToast(lang === 'ku' ? 'بەشەکە لابرا' : 'Department removed');
+      try {
+        const bc = new BroadcastChannel('ta_attendance_sync');
+        bc.postMessage({ type: 'course_updated' });
+        bc.close();
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const handleSaveSiteUrl = async (nextUrl?: string) => {
+    const val = typeof nextUrl === 'string' ? nextUrl : siteUrlDraft;
+    setSavingSiteUrl(true);
+    try {
+      const res = await fetch('/api/admin/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'update_site_url', siteUrl: val }),
+      });
+      if (res.status === 401) {
+        router.replace('/admin/login');
+        return;
+      }
+      const json = (await res.json()) as {
+        ok?: boolean;
+        siteUrl?: string;
+        vercelUrl?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        showToast(json.error || (lang === 'ku' ? 'هەڵە لە پاشەکەوتکردنی لینک' : 'Invalid URL'));
+        return;
+      }
+      setSessionState((prev) =>
+        prev
+          ? {
+              ...prev,
+              siteUrl: json.siteUrl || '',
+              vercelUrl: json.vercelUrl || '',
+            }
+          : prev
+      );
+      setSiteUrlDraft(json.siteUrl || json.vercelUrl || '');
+      showToast(
+        json.siteUrl
+          ? lang === 'ku'
+            ? 'لینکی Vercel بۆ QR پاشەکەوت کرا'
+            : 'Vercel QR base URL saved'
+          : lang === 'ku'
+            ? 'گەڕایەوە سەر ناسینەوەی خۆکاری Vercel'
+            : 'Reset to auto-detected Vercel URL'
+      );
+    } finally {
+      setSavingSiteUrl(false);
+    }
+  };
+
+  const handleUploadCourseLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !draftCourse) return;
+    const current = draftCourse.logos || [];
+    if (current.length >= 3) {
+      showToast(lang === 'ku' ? 'تەنها تا ٣ لۆگۆ دەتوانیت دابنێیت' : 'Maximum 3 logos allowed');
+      return;
+    }
+    setUploadingLogo(true);
+    try {
+      const dataUrl = await resizeLogoImage(file);
+      const nextLogo: CourseLogoItem = {
+        id: `logo-${Date.now()}`,
+        url: dataUrl,
+        alt: file.name.replace(/\.[^.]+$/, '').slice(0, 60) || 'Logo',
+      };
+      setDraftCourse({
+        ...draftCourse,
+        logos: [...current, nextLogo],
+      });
+    } catch {
+      showToast(lang === 'ku' ? 'بارکردنی وێنە سەرکەوتوو نەبوو' : 'Failed to load logo image');
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
+
+  const handleAddLogoUrl = () => {
+    if (!draftCourse) return;
+    const url = logoUrlInput.trim();
+    if (!url) return;
+    if (!/^https?:\/\//i.test(url) && !url.startsWith('/')) {
+      showToast(
+        lang === 'ku'
+          ? 'تکایە بەستەرێکی دروست بە https:// بنووسە'
+          : 'Please enter a valid https:// URL'
+      );
+      return;
+    }
+    const current = draftCourse.logos || [];
+    if (current.length >= 3) {
+      showToast(lang === 'ku' ? 'تەنها تا ٣ لۆگۆ دەتوانیت دابنێیت' : 'Maximum 3 logos allowed');
+      return;
+    }
+    setDraftCourse({
+      ...draftCourse,
+      logos: [
+        ...current,
+        { id: `logo-${Date.now()}`, url, alt: `Logo ${current.length + 1}` },
+      ],
+    });
+    setLogoUrlInput('');
+  };
+
+  const moveDraftLogo = (index: number, delta: -1 | 1) => {
+    if (!draftCourse) return;
+    const list = [...(draftCourse.logos || [])];
+    const target = index + delta;
+    if (target < 0 || target >= list.length) return;
+    const [item] = list.splice(index, 1);
+    list.splice(target, 0, item);
+    setDraftCourse({ ...draftCourse, logos: list });
+  };
+
+  const addDraftInfoBox = () => {
+    if (!draftCourse) return;
+    const nextBox: CourseExtraInfoBox = {
+      id: `box-${Date.now()}`,
+      icon: 'info',
+      text_ku: '',
+      text_en: '',
+    };
+    setDraftCourse({
+      ...draftCourse,
+      extra_info_boxes: [...(draftCourse.extra_info_boxes || []), nextBox],
+    });
+  };
+
+  const updateDraftInfoBox = (id: string, patch: Partial<CourseExtraInfoBox>) => {
+    if (!draftCourse) return;
+    setDraftCourse({
+      ...draftCourse,
+      extra_info_boxes: (draftCourse.extra_info_boxes || []).map((b) =>
+        b.id === id ? { ...b, ...patch } : b
+      ),
+    });
+  };
+
+  const removeDraftInfoBox = (id: string) => {
+    if (!draftCourse) return;
+    setDraftCourse({
+      ...draftCourse,
+      extra_info_boxes: (draftCourse.extra_info_boxes || []).filter((b) => b.id !== id),
+    });
+  };
+
   const handleSaveCourseSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!draftCourse) return;
@@ -862,6 +1160,8 @@ export default function AdminDashboard() {
           enforceTimeWindow: draftCourse.enforce_time_window,
           requireDailyPin: draftCourse.require_daily_pin,
           hideDaySelector: draftCourse.hide_day_selector,
+          extraInfoBoxes: draftCourse.extra_info_boxes || [],
+          logos: draftCourse.logos || [],
           isActive: draftCourse.is_active,
           isDefault: draftCourse.is_default,
           sessions: draftSessions.map((s, idx) => ({
@@ -1742,6 +2042,54 @@ export default function AdminDashboard() {
                 </p>
               </div>
 
+              <div className="space-y-2 rounded-2xl border border-teal-200/80 bg-teal-50/40 p-3.5">
+                <label className="block text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                  <Link2 className="h-3.5 w-3.5 text-teal-700" />
+                  <span>
+                    {lang === 'ku'
+                      ? 'لینکی سەرەکی سیستم (لە Vercel وەردەگیرێت)'
+                      : 'Base System Domain (from Vercel)'}
+                  </span>
+                </label>
+                <div className="flex gap-1.5">
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={siteUrlDraft}
+                    onChange={(e) => setSiteUrlDraft(e.target.value)}
+                    placeholder="https://registration-gray-ten.vercel.app"
+                    className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-mono focus:border-teal-600 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingSiteUrl}
+                    onClick={() => handleSaveSiteUrl()}
+                    className="rounded-xl bg-teal-700 px-3 py-2 text-[11px] font-bold text-white hover:bg-teal-800 disabled:opacity-60 cursor-pointer shrink-0"
+                  >
+                    {savingSiteUrl ? '...' : dict.saveChangesBtn}
+                  </button>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <span>
+                    {lang === 'ku'
+                      ? 'لینکە دۆزراوەکە: '
+                      : 'Resolved: '}
+                    <span className="font-mono text-slate-700" dir="ltr">
+                      {effectiveBaseOrigin || '—'}
+                    </span>
+                  </span>
+                  {sessionState.siteUrl && (
+                    <button
+                      type="button"
+                      onClick={() => handleSaveSiteUrl('')}
+                      className="text-teal-700 font-semibold hover:underline cursor-pointer"
+                    >
+                      {lang === 'ku' ? 'لینکی خۆکاری Vercel' : 'Auto Vercel URL'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <div className="space-y-3">
                 <label className="block text-xs font-bold text-slate-700">
                   {lang === 'ku' ? 'شێوازی لینکی ناو QR کۆد' : 'QR Target URL Mode'}
@@ -1887,7 +2235,10 @@ export default function AdminDashboard() {
             {/* Printable A4 Poster Preview */}
             <div className="lg:col-span-7 print:col-span-12">
               <div className="rounded-3xl border border-slate-200 bg-white p-8 sm:p-10 shadow-sm print:border-0 print:shadow-none print:p-6 text-center space-y-6">
-                <div className="space-y-2 border-b border-slate-200 pb-6">
+                <div className="space-y-3 border-b border-slate-200 pb-6">
+                  {(selectedCourseBundle.course.logos?.length ?? 0) > 0 && (
+                    <CourseLogoBar logos={selectedCourseBundle.course.logos} variant="light-card" />
+                  )}
                   <p className="text-xs font-bold uppercase tracking-widest text-teal-700">
                     {orgDisplay}
                   </p>
@@ -1965,11 +2316,13 @@ export default function AdminDashboard() {
         )}
 
         {/* TAB 3: COURSE & SCHEDULE SETTINGS */}
-        {activeTab === 'settings' && draftCourse && (
-          <form
-            onSubmit={handleSaveCourseSettings}
-            className="print:hidden space-y-6 max-w-4xl"
-          >
+        {activeTab === 'settings' && (
+          <div className="print:hidden space-y-6 max-w-4xl">
+            {draftCourse && (
+              <form
+                onSubmit={handleSaveCourseSettings}
+                className="space-y-6"
+              >
             <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs space-y-5">
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-bold text-slate-900">
@@ -2021,13 +2374,18 @@ export default function AdminDashboard() {
                     {lang === 'ku' ? 'وەسفی خول (کوردی)' : 'Description (Kurdish)'}
                   </label>
                   <textarea
-                    rows={2}
+                    rows={4}
                     value={draftCourse.description_ku || ''}
                     onChange={(e) =>
                       setDraftCourse({ ...draftCourse, description_ku: e.target.value })
                     }
-                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm"
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm leading-relaxed"
                   />
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    {lang === 'ku'
+                      ? 'دەتوانیت Enter بۆ دێڕی نوێ و Space بۆ بۆشایی بەکاربهێنیت — ڕێک وەک خۆی لای کارمەند دەردەکەوێت.'
+                      : 'Enter line breaks and multiple spaces are preserved exactly on the employee form.'}
+                  </p>
                 </div>
 
                 <div>
@@ -2187,6 +2545,302 @@ export default function AdminDashboard() {
                   </span>
                 </label>
               </div>
+            </div>
+
+            {/* Course Logos (1-3) */}
+            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <ImagePlus className="h-4 w-4 text-teal-600" />
+                    <span>
+                      {lang === 'ku'
+                        ? 'لۆگۆکانی سەر کارتی خول (تا ٣ لۆگۆ)'
+                        : 'Course Header Logos (up to 3)'}
+                    </span>
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {lang === 'ku'
+                      ? '١ لۆگۆ = ناوەڕاست • ٢ لۆگۆ = لای ڕاست و لای چەپ • ٣ لۆگۆ = هەرسێکیان لەسەر ڕیزێک.'
+                      : '1 logo = centered • 2 logos = right & left • 3 logos = single horizontal row.'}
+                  </p>
+                </div>
+
+                {(draftCourse.logos?.length ?? 0) < 3 && (
+                  <label className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2 text-xs font-bold text-teal-800 hover:bg-teal-100 cursor-pointer">
+                    {uploadingLogo ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <ImagePlus className="h-4 w-4" />
+                    )}
+                    <span>{lang === 'ku' ? 'بارکردنی وێنەی لۆگۆ' : 'Upload Logo Image'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleUploadCourseLogo}
+                      disabled={uploadingLogo}
+                      className="hidden"
+                    />
+                  </label>
+                )}
+              </div>
+
+              {(draftCourse.logos?.length ?? 0) < 3 && (
+                <div className="flex gap-2">
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={logoUrlInput}
+                    onChange={(e) => setLogoUrlInput(e.target.value)}
+                    placeholder={
+                      lang === 'ku'
+                        ? 'یان لینکی ڕاستەوخۆی لۆگۆ دابنێ (https://...)'
+                        : 'Or paste direct logo image URL (https://...)'
+                    }
+                    className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2 text-xs focus:border-teal-600 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddLogoUrl}
+                    disabled={!logoUrlInput.trim()}
+                    className="rounded-xl border border-slate-300 bg-slate-50 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    {lang === 'ku' ? 'زیادکردن' : 'Add URL'}
+                  </button>
+                </div>
+              )}
+
+              {(draftCourse.logos?.length ?? 0) > 0 && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {(draftCourse.logos || []).map((logo, idx, arr) => {
+                      const posLabel =
+                        arr.length === 1
+                          ? lang === 'ku'
+                            ? 'ناوەڕاست'
+                            : 'Center'
+                          : arr.length === 2
+                            ? idx === 0
+                              ? lang === 'ku'
+                                ? 'لای ڕاست'
+                                : 'Right'
+                              : lang === 'ku'
+                                ? 'لای چەپ'
+                                : 'Left'
+                            : idx === 0
+                              ? lang === 'ku'
+                                ? 'ڕیز - ڕاست'
+                                : 'Row - Right'
+                              : idx === 1
+                                ? lang === 'ku'
+                                  ? 'ڕیز - ناوەڕاست'
+                                  : 'Row - Center'
+                                : lang === 'ku'
+                                  ? 'ڕیز - چەپ'
+                                  : 'Row - Left';
+
+                      return (
+                        <div
+                          key={logo.id}
+                          className="rounded-2xl border border-slate-200 bg-slate-50 p-3 flex flex-col items-center gap-2.5"
+                        >
+                          <div className="w-full flex items-center justify-between text-[11px] font-bold text-slate-600">
+                            <span className="rounded-lg bg-white px-2 py-0.5 border border-slate-200">
+                              {posLabel}
+                            </span>
+                            <div className="flex items-center gap-1">
+                              {idx > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => moveDraftLogo(idx, -1)}
+                                  title="Move Right"
+                                  className="p-1 rounded hover:bg-white text-slate-600 cursor-pointer"
+                                >
+                                  <ArrowRight className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                              {idx < arr.length - 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => moveDraftLogo(idx, 1)}
+                                  title="Move Left"
+                                  className="p-1 rounded hover:bg-white text-slate-600 cursor-pointer"
+                                >
+                                  <ArrowLeft className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDraftCourse({
+                                    ...draftCourse,
+                                    logos: arr.filter((item) => item.id !== logo.id),
+                                  })
+                                }
+                                className="p-1 rounded hover:bg-rose-50 text-rose-600 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="h-16 w-full rounded-xl bg-white border border-slate-200 flex items-center justify-center p-2">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={logo.url}
+                              alt={logo.alt || `Logo ${idx + 1}`}
+                              className="max-h-full max-w-full object-contain"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Live Hero Layout Preview */}
+                  <div className="rounded-2xl bg-gradient-to-br from-slate-900 via-teal-950 to-emerald-950 p-4">
+                    <p className="text-[11px] font-semibold text-teal-200/80 mb-2">
+                      {lang === 'ku' ? 'پیشاندانی ڕاستەوخۆ لای کارمەند:' : 'Live employee view preview:'}
+                    </p>
+                    <CourseLogoBar logos={draftCourse.logos || []} variant="dark-card" />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Extra Custom Text Boxes with Icons */}
+            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <Plus className="h-4 w-4 text-teal-600" />
+                    <span>
+                      {lang === 'ku'
+                        ? 'تێکست بۆکسی زیادە لەگەڵ ئایکۆن'
+                        : 'Extra Text Boxes with Icons'}
+                    </span>
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {lang === 'ku'
+                      ? 'بۆکسی نوێ (وەک گرووپەکان، تێبینی، یان پەیوەندی) بە ئایکۆنی هەڵبژێردراو و دێڕی Enter زیاد بکە.'
+                      : 'Add custom info boxes with selectable icons and line breaks shown on the course card.'}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={addDraftInfoBox}
+                  className="inline-flex items-center gap-1 rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2 text-xs font-bold text-teal-800 hover:bg-teal-100 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{lang === 'ku' ? 'زیادکردنی تێکست بۆکس' : 'Add Text Box'}</span>
+                </button>
+              </div>
+
+              {(draftCourse.extra_info_boxes?.length ?? 0) === 0 ? (
+                <p className="text-xs text-slate-400">
+                  {lang === 'ku'
+                    ? 'هیچ تێکست بۆکسێکی زیادە دانەنراوە.'
+                    : 'No extra text boxes added yet.'}
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {(draftCourse.extra_info_boxes || []).map((box, idx) => (
+                    <div
+                      key={box.id}
+                      className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
+                          <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-slate-900 text-teal-300">
+                            <InfoBoxIcon name={box.icon} className="h-4 w-4 text-teal-300" />
+                          </span>
+                          <span>
+                            {lang === 'ku' ? `بۆکسی #${idx + 1}` : `Box #${idx + 1}`}
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => removeDraftInfoBox(box.id)}
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>{lang === 'ku' ? 'سڕینەوە' : 'Remove'}</span>
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {INFO_BOX_ICON_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() =>
+                              updateDraftInfoBox(box.id, { icon: opt.value as InfoBoxIconName })
+                            }
+                            title={lang === 'ku' ? opt.labelKu : opt.labelEn}
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer transition ${
+                              box.icon === opt.value
+                                ? 'border-teal-600 bg-teal-600 text-white'
+                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            <InfoBoxIcon
+                              name={opt.value}
+                              className={`h-3.5 w-3.5 ${
+                                box.icon === opt.value ? 'text-white' : 'text-teal-600'
+                              }`}
+                            />
+                            <span>{lang === 'ku' ? opt.labelKu : opt.labelEn}</span>
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                            {lang === 'ku' ? 'تێکست (کوردی)' : 'Text (Kurdish)'} *
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={box.text_ku}
+                            onChange={(e) =>
+                              updateDraftInfoBox(box.id, { text_ku: e.target.value })
+                            }
+                            placeholder={
+                              lang === 'ku'
+                                ? 'نموونە: گرووپی یەکەم:\nچاودێری چڕ، فریاکەوتن...'
+                                : 'Enter text...'
+                            }
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs leading-relaxed"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                            {lang === 'ku' ? 'تێکست (English - ئارەزوومەندانە)' : 'Text (English - Optional)'}
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={box.text_en || ''}
+                            onChange={(e) =>
+                              updateDraftInfoBox(box.id, { text_en: e.target.value })
+                            }
+                            placeholder="Optional English translation..."
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs leading-relaxed"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <p className="text-[11px] text-amber-700 font-semibold">
+                {lang === 'ku'
+                  ? 'لەبیرت نەچێت دوای گۆڕینی لۆگۆ یان تێکست بۆکسەکان، کلیک لە دوگمەی «پاشەکەوتکردنی گۆڕانکارییەکان» بکەیت لە خوارەوە.'
+                  : 'Remember to click Save Changes below after updating logos or info boxes.'}
+              </p>
             </div>
 
             {/* Session Days Editor */}
@@ -2364,6 +3018,80 @@ export default function AdminDashboard() {
               </div>
             </div>
           </form>
+            )}
+
+            {/* Departments Manager */}
+            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <Building2 className="h-4 w-4 text-teal-600" />
+                  <span>
+                    {lang === 'ku'
+                      ? 'بەڕێوەبردنی بەشەکانی فۆرمی تۆمارکردن'
+                      : 'Manage Form Departments'}
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  {lang === 'ku'
+                    ? 'ئەم بەشانە لە لیستی هەڵبژاردنی فۆرمی تۆمارکردنی کارمەنداندا دەردەکەون، دەتوانیت بەشی نوێ زیاد بکەیت یان بسڕیتەوە.'
+                    : 'These departments appear in the employee registration form dropdown. Add or remove departments below.'}
+                </p>
+              </div>
+
+              <form onSubmit={handleAddDepartment} className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={120}
+                  value={newDeptName}
+                  onChange={(e) => setNewDeptName(e.target.value)}
+                  placeholder={
+                    lang === 'ku'
+                      ? 'ناوی بەشی نوێ بنووسە (نموونە: بەشی فریاکەوتن / ER)'
+                      : 'Enter new department name'
+                  }
+                  className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-teal-600 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={savingDept || newDeptName.trim().length < 2}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-60 cursor-pointer"
+                >
+                  {savingDept ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Plus className="h-4 w-4" />
+                  )}
+                  <span>{lang === 'ku' ? 'زیادکردنی بەش' : 'Add Department'}</span>
+                </button>
+              </form>
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                {departmentsList.map((dept) => (
+                  <div
+                    key={dept.id}
+                    className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
+                  >
+                    <span>{dept.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteDepartment(dept.id, dept.name)}
+                      title={lang === 'ku' ? 'لابردنی بەش' : 'Remove department'}
+                      className="text-rose-500 hover:text-rose-700 p-0.5 rounded cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+                {departmentsList.length === 0 && (
+                  <p className="text-xs text-slate-400">
+                    {lang === 'ku' ? 'هیچ بەشێک تۆمار نەکراوە.' : 'No departments configured.'}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
         )}
 
         {/* TAB 4: SECURITY & ACCOUNT */}
@@ -2757,11 +3485,17 @@ export default function AdminDashboard() {
               <input
                 type="text"
                 required
+                list="admin-dept-suggestions"
                 placeholder={dict.departmentLabel}
                 value={mcDept}
                 onChange={(e) => setMcDept(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
               />
+              <datalist id="admin-dept-suggestions">
+                {departmentsList.map((d) => (
+                  <option key={d.id} value={d.name} />
+                ))}
+              </datalist>
               <div className="grid grid-cols-2 gap-2">
                 <input
                   type="tel"

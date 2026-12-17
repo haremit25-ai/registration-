@@ -17,7 +17,6 @@ import {
   Phone,
   QrCode,
   Search,
-  ShieldCheck,
   Sparkles,
   User,
   UserCheck,
@@ -25,6 +24,8 @@ import {
   Briefcase,
   RefreshCw,
 } from 'lucide-react';
+import { CourseLogoBar } from '@/components/CourseLogoBar';
+import { InfoBoxIcon } from '@/components/InfoBoxIcon';
 import { t } from '@/lib/i18n';
 import { formatTimeShort, toAsciiDigits } from '@/lib/kurdish-helpers';
 import type {
@@ -68,8 +69,18 @@ interface PublicDataPayload {
   otherCourses: Array<{ id: string; slug: string; title_ku: string; title_en: string | null }>;
   zonedNow: { date: string; time: string };
   organization: { organizationNameKu: string; organizationNameEn: string };
+  departments?: string[];
 }
 
+const DEFAULT_DEPARTMENTS = [
+  'کارگێڕی و سەرچاوە مرۆییەکان (HR)',
+  'تەکنەلۆژیای زانیاری (IT)',
+  'ژمێریاری و دارایی',
+  'پەیوەندییەکان و ڕاگەیاندن',
+  'کاروباری یاسایی',
+  'خزمەتگوزاری و لۆجستیک',
+];
+const OTHER_DEPT_VALUE = '__other__';
 const PROFILE_STORAGE_KEY = 'ta_employee_profile_v1';
 const LANG_STORAGE_KEY = 'ta_lang_v1';
 
@@ -88,6 +99,7 @@ export default function CheckInExperience({
   // Form fields
   const [fullName, setFullName] = useState('');
   const [department, setDepartment] = useState('');
+  const [customDeptMode, setCustomDeptMode] = useState(false);
   const [phone, setPhone] = useState('');
   const [employeeCode, setEmployeeCode] = useState('');
   const [jobTitle, setJobTitle] = useState('');
@@ -324,12 +336,21 @@ export default function CheckInExperience({
     }
   };
 
+  const departmentOptions = useMemo(() => {
+    const list = data?.departments;
+    return list && list.length > 0 ? list : DEFAULT_DEPARTMENTS;
+  }, [data?.departments]);
+
+  const isCustomDepartment =
+    customDeptMode || (Boolean(department) && !departmentOptions.includes(department));
+
   const switchToBlankForm = () => {
     setUseQuickMode(false);
     setPassResult(null);
     setErrorMsg('');
     setFullName('');
     setDepartment('');
+    setCustomDeptMode(false);
     setPhone('');
     setEmployeeCode('');
     setJobTitle('');
@@ -480,14 +501,6 @@ export default function CheckInExperience({
               <Globe className="h-3.5 w-3.5 text-teal-600" />
               <span>{dict.switchLang}</span>
             </button>
-
-            <Link
-              href="/admin"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-slate-800"
-            >
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-              <span>{dict.adminPortal}</span>
-            </Link>
           </div>
         </div>
       </header>
@@ -504,6 +517,10 @@ export default function CheckInExperience({
             <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-900 via-teal-950 to-emerald-950 p-6 sm:p-7 text-white shadow-lg">
               <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(20,184,166,0.22),transparent_55%)] pointer-events-none" />
               <div className="relative space-y-4">
+                {(course.logos?.length ?? 0) > 0 && (
+                  <CourseLogoBar logos={course.logos} variant="dark-card" />
+                )}
+
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400/15 px-3 py-1 text-xs font-semibold text-emerald-200 ring-1 ring-emerald-400/30">
                     <Sparkles className="h-3.5 w-3.5" />
@@ -520,7 +537,7 @@ export default function CheckInExperience({
                     {lang === 'ku' ? course.title_ku : course.title_en || course.title_ku}
                   </h1>
                   {(lang === 'ku' ? course.description_ku : course.description_en || course.description_ku) && (
-                    <p className="mt-2 text-sm text-slate-200/90 leading-relaxed">
+                    <p className="mt-2 text-sm text-slate-200/90 leading-relaxed whitespace-pre-wrap">
                       {lang === 'ku'
                         ? course.description_ku
                         : course.description_en || course.description_ku}
@@ -530,9 +547,9 @@ export default function CheckInExperience({
 
                 <div className="flex flex-wrap gap-3 pt-1 text-xs text-slate-200">
                   {(course.location_ku || course.location_en) && (
-                    <div className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-1.5">
-                      <MapPin className="h-3.5 w-3.5 text-teal-300 shrink-0" />
-                      <span>
+                    <div className="inline-flex items-start gap-1.5 rounded-xl bg-white/10 px-3 py-1.5 max-w-full">
+                      <MapPin className="h-3.5 w-3.5 text-teal-300 shrink-0 mt-0.5" />
+                      <span className="whitespace-pre-wrap">
                         {dict.locationLabel}:{' '}
                         {lang === 'ku'
                           ? course.location_ku || course.location_en
@@ -564,6 +581,24 @@ export default function CheckInExperience({
                       </span>
                     </div>
                   )}
+                  {(course.extra_info_boxes || []).map((box) => {
+                    const boxText = lang === 'ku' ? box.text_ku || box.text_en : box.text_en || box.text_ku;
+                    if (!boxText?.trim()) return null;
+                    return (
+                      <div
+                        key={box.id}
+                        className="inline-flex items-start gap-2 rounded-xl bg-white/10 px-3 py-2 max-w-full"
+                      >
+                        <InfoBoxIcon
+                          name={box.icon}
+                          className="h-3.5 w-3.5 text-teal-300 shrink-0 mt-0.5"
+                        />
+                        <span className="whitespace-pre-wrap leading-relaxed text-start">
+                          {boxText}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </section>
@@ -996,29 +1031,66 @@ export default function CheckInExperience({
                       </div>
 
                       <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                          {dict.departmentLabel} *
-                        </label>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label className="block text-xs font-bold text-slate-700">
+                            {dict.departmentLabel} *
+                          </label>
+                          {isCustomDepartment && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCustomDeptMode(false);
+                                setDepartment('');
+                              }}
+                              className="text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer"
+                            >
+                              {lang === 'ku' ? 'هەڵبژاردن لە لیست' : 'Choose from list'}
+                            </button>
+                          )}
+                        </div>
                         <div className="relative">
-                          <Building2 className="h-4 w-4 text-slate-400 absolute top-3.5 start-3.5" />
-                          <input
-                            type="text"
-                            required
-                            minLength={2}
-                            list="dept-suggestions"
-                            value={department}
-                            onChange={(e) => setDepartment(e.target.value)}
-                            placeholder={dict.departmentPlaceholder}
-                            className="w-full rounded-xl border border-slate-300 bg-white ps-10 pe-4 py-3 text-sm focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20 focus:outline-none"
-                          />
-                          <datalist id="dept-suggestions">
-                            <option value="کارگێڕی و سەرچاوە مرۆییەکان (HR)" />
-                            <option value="تەکنەلۆژیای زانیاری (IT)" />
-                            <option value="ژمێریاری و دارایی" />
-                            <option value="پەیوەندییەکان و ڕاگەیاندن" />
-                            <option value="کاروباری یاسایی" />
-                            <option value="خزمەتگوزاری و لۆجستیک" />
-                          </datalist>
+                          <Building2 className="h-4 w-4 text-slate-400 absolute top-3.5 start-3.5 pointer-events-none" />
+                          {isCustomDepartment ? (
+                            <input
+                              type="text"
+                              required
+                              minLength={2}
+                              value={department}
+                              onChange={(e) => setDepartment(e.target.value)}
+                              placeholder={dict.departmentPlaceholder}
+                              className="w-full rounded-xl border border-slate-300 bg-white ps-10 pe-4 py-3 text-sm focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20 focus:outline-none"
+                            />
+                          ) : (
+                            <select
+                              required
+                              value={departmentOptions.includes(department) ? department : ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                if (val === OTHER_DEPT_VALUE) {
+                                  setCustomDeptMode(true);
+                                  setDepartment('');
+                                } else {
+                                  setCustomDeptMode(false);
+                                  setDepartment(val);
+                                }
+                              }}
+                              className="w-full rounded-xl border border-slate-300 bg-white ps-10 pe-4 py-3 text-sm focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20 focus:outline-none"
+                            >
+                              <option value="" disabled>
+                                {lang === 'ku' ? 'بەشەکەت هەڵبژێرە...' : 'Select your department...'}
+                              </option>
+                              {departmentOptions.map((deptName) => (
+                                <option key={deptName} value={deptName}>
+                                  {deptName}
+                                </option>
+                              ))}
+                              <option value={OTHER_DEPT_VALUE}>
+                                {lang === 'ku'
+                                  ? '+ بەشێکی تر (خۆم دەینووسم)'
+                                  : '+ Other department (type manually)'}
+                              </option>
+                            </select>
+                          )}
                         </div>
                       </div>
 

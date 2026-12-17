@@ -10,11 +10,88 @@ import {
 import type {
   AttendanceLogItem,
   AttendanceStatus,
+  CourseExtraInfoBox,
+  CourseLogoItem,
   CourseRecord,
   CourseSessionAdmin,
   CourseSessionPublic,
   EmployeeProgressItem,
+  InfoBoxIconName,
 } from './types';
+
+const VALID_INFO_ICONS = new Set<InfoBoxIconName>([
+  'info',
+  'map-pin',
+  'user',
+  'users',
+  'clock',
+  'calendar',
+  'phone',
+  'building',
+  'award',
+  'sparkles',
+  'check-circle',
+  'shield',
+  'book-open',
+  'bell',
+]);
+
+function isSafeLogoUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) return true;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed.length <= 600_000;
+  }
+  return false;
+}
+
+export function sanitizeExtraInfoBoxes(raw: unknown): CourseExtraInfoBox[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CourseExtraInfoBox[] = [];
+  for (let i = 0; i < raw.length && out.length < 15; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const rawIcon = String(rec.icon || 'info') as InfoBoxIconName;
+    const icon: InfoBoxIconName = VALID_INFO_ICONS.has(rawIcon) ? rawIcon : 'info';
+    const textKu = typeof rec.text_ku === 'string' ? rec.text_ku : '';
+    const textEn = typeof rec.text_en === 'string' ? rec.text_en : '';
+    if (!textKu.trim() && !textEn.trim()) continue;
+    out.push({
+      id:
+        typeof rec.id === 'string' && rec.id.trim()
+          ? rec.id.trim().slice(0, 64)
+          : `box-${i + 1}`,
+      icon,
+      text_ku: textKu.slice(0, 2000),
+      text_en: textEn.trim() ? textEn.slice(0, 2000) : undefined,
+    });
+  }
+  return out;
+}
+
+export function sanitizeCourseLogos(raw: unknown): CourseLogoItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CourseLogoItem[] = [];
+  for (let i = 0; i < raw.length && out.length < 3; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const url = typeof rec.url === 'string' ? rec.url.trim() : '';
+    if (!isSafeLogoUrl(url)) continue;
+    const alt = typeof rec.alt === 'string' ? rec.alt.trim().slice(0, 120) : undefined;
+    out.push({
+      id:
+        typeof rec.id === 'string' && rec.id.trim()
+          ? rec.id.trim().slice(0, 64)
+          : `logo-${i + 1}`,
+      url,
+      alt: alt || undefined,
+    });
+  }
+  return out;
+}
 
 function formatDateValue(val: unknown): string {
   if (val instanceof Date) {
@@ -57,6 +134,8 @@ function mapCourse(row: Record<string, unknown>): CourseRecord {
     enforce_time_window: Boolean(row.enforce_time_window),
     require_daily_pin: Boolean(row.require_daily_pin),
     hide_day_selector: Boolean(row.hide_day_selector),
+    extra_info_boxes: sanitizeExtraInfoBoxes(row.extra_info_boxes),
+    logos: sanitizeCourseLogos(row.logos),
     is_active: Boolean(row.is_active),
     is_default: Boolean(row.is_default),
     created_at: new Date(String(row.created_at)).toISOString(),
@@ -589,6 +668,8 @@ export async function createCourseWithSessions(input: {
   enforceTimeWindow: boolean;
   requireDailyPin: boolean;
   hideDaySelector?: boolean;
+  extraInfoBoxes?: CourseExtraInfoBox[];
+  logos?: CourseLogoItem[];
   isDefault: boolean;
   sessions: Array<{
     dayNumber: number;
@@ -622,20 +703,24 @@ export async function createCourseWithSessions(input: {
     const finalSlug =
       slugCheck.rows.length > 0 ? `${baseSlug}-${Date.now().toString(36).slice(-4)}` : baseSlug;
 
+    const cleanBoxes = sanitizeExtraInfoBoxes(input.extraInfoBoxes);
+    const cleanLogos = sanitizeCourseLogos(input.logos);
+
     const courseRes = await client.query(
       `INSERT INTO public.courses (
          slug, title_ku, title_en, description_ku, description_en,
          location_ku, location_en, instructor_name,
          grace_period_minutes, early_checkin_minutes,
-         enforce_time_window, require_daily_pin, hide_day_selector, is_active, is_default
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,true,$14)
+         enforce_time_window, require_daily_pin, hide_day_selector,
+         extra_info_boxes, logos, is_active, is_default
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15::jsonb,true,$16)
        RETURNING *`,
       [
         finalSlug,
         input.titleKu.trim(),
         input.titleEn?.trim() || null,
-        input.descriptionKu?.trim() || null,
-        input.descriptionEn?.trim() || null,
+        input.descriptionKu && input.descriptionKu.trim().length > 0 ? input.descriptionKu : null,
+        input.descriptionEn && input.descriptionEn.trim().length > 0 ? input.descriptionEn : null,
         input.locationKu?.trim() || null,
         input.locationEn?.trim() || null,
         input.instructorName?.trim() || null,
@@ -644,6 +729,8 @@ export async function createCourseWithSessions(input: {
         input.enforceTimeWindow,
         input.requireDailyPin,
         Boolean(input.hideDaySelector),
+        JSON.stringify(cleanBoxes),
+        JSON.stringify(cleanLogos),
         input.isDefault,
       ]
     );
@@ -694,6 +781,8 @@ export async function updateCourseAndSessions(
     enforceTimeWindow: boolean;
     requireDailyPin: boolean;
     hideDaySelector?: boolean;
+    extraInfoBoxes?: CourseExtraInfoBox[];
+    logos?: CourseLogoItem[];
     isActive: boolean;
     isDefault: boolean;
     sessions: Array<{
@@ -732,6 +821,9 @@ export async function updateCourseAndSessions(
       );
     }
 
+    const cleanBoxes = sanitizeExtraInfoBoxes(input.extraInfoBoxes);
+    const cleanLogos = sanitizeCourseLogos(input.logos);
+
     const res = await client.query(
       `UPDATE public.courses SET
          title_ku = $2,
@@ -746,8 +838,10 @@ export async function updateCourseAndSessions(
          enforce_time_window = $11,
          require_daily_pin = $12,
          hide_day_selector = $13,
-         is_active = $14,
-         is_default = $15,
+         extra_info_boxes = $14::jsonb,
+         logos = $15::jsonb,
+         is_active = $16,
+         is_default = $17,
          updated_at = now()
        WHERE id = $1
        RETURNING *`,
@@ -755,8 +849,8 @@ export async function updateCourseAndSessions(
         courseId,
         input.titleKu.trim(),
         input.titleEn?.trim() || null,
-        input.descriptionKu?.trim() || null,
-        input.descriptionEn?.trim() || null,
+        input.descriptionKu && input.descriptionKu.trim().length > 0 ? input.descriptionKu : null,
+        input.descriptionEn && input.descriptionEn.trim().length > 0 ? input.descriptionEn : null,
         input.locationKu?.trim() || null,
         input.locationEn?.trim() || null,
         input.instructorName?.trim() || null,
@@ -765,6 +859,8 @@ export async function updateCourseAndSessions(
         input.enforceTimeWindow,
         input.requireDailyPin,
         Boolean(input.hideDaySelector),
+        JSON.stringify(cleanBoxes),
+        JSON.stringify(cleanLogos),
         input.isActive,
         input.isDefault,
       ]
