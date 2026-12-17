@@ -1092,3 +1092,32 @@ export async function listAdminDepartments(): Promise<DepartmentItem[]> {
   return res.rows;
 }
 
+export async function updateCourseBranding(
+  courseId: string,
+  input: {
+    extraInfoBoxes?: CourseExtraInfoBox[];
+    logos?: CourseLogoItem[];
+  }
+): Promise<CourseRecord | null> {
+  const pool = getPool();
+  const cleanBoxes = sanitizeExtraInfoBoxes(input.extraInfoBoxes);
+  const cleanLogos = sanitizeCourseLogos(input.logos);
+
+  const res = await pool.query(
+    `UPDATE public.courses
+     SET extra_info_boxes = COALESCE($2::jsonb, extra_info_boxes),
+         logos = COALESCE($3::jsonb, logos),
+         updated_at = now()
+     WHERE id = $1
+     RETURNING *`,
+    [
+      courseId,
+      input.extraInfoBoxes !== undefined ? JSON.stringify(cleanBoxes) : null,
+      input.logos !== undefined ? JSON.stringify(cleanLogos) : null,
+    ]
+  );
+
+  if (res.rows.length === 0) return null;
+  return mapCourse(res.rows[0]);
+}
+

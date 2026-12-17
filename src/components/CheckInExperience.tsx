@@ -217,7 +217,11 @@ export default function CheckInExperience({
     const onVisible = () => {
       if (document.visibilityState === 'visible') void syncSchedule();
     };
+    const onPageShow = () => {
+      void syncSchedule();
+    };
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('pageshow', onPageShow);
 
     let bc: BroadcastChannel | null = null;
     try {
@@ -233,6 +237,7 @@ export default function CheckInExperience({
       active = false;
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('pageshow', onPageShow);
       try {
         bc?.close();
       } catch {

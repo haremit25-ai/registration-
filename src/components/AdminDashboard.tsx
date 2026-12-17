@@ -234,6 +234,7 @@ export default function AdminDashboard() {
   const [savingSiteUrl, setSavingSiteUrl] = useState(false);
   const [logoUrlInput, setLogoUrlInput] = useState('');
   const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [savingBranding, setSavingBranding] = useState(false);
 
   const dict = t(lang);
   const isRtl = lang === 'ku';
@@ -1132,10 +1133,93 @@ export default function AdminDashboard() {
 
   const removeDraftInfoBox = (id: string) => {
     if (!draftCourse) return;
+    const nextBoxes = (draftCourse.extra_info_boxes || []).filter((b) => b.id !== id);
     setDraftCourse({
       ...draftCourse,
-      extra_info_boxes: (draftCourse.extra_info_boxes || []).filter((b) => b.id !== id),
+      extra_info_boxes: nextBoxes,
     });
+    void saveHeroBranding(
+      nextBoxes,
+      undefined,
+      lang === 'ku' ? 'تێکست بۆکسەکە سڕایەوە و پاشەکەوت کرا' : 'Info box deleted and saved'
+    );
+  };
+
+  const removeDraftLogo = (logoId: string) => {
+    if (!draftCourse) return;
+    const nextLogos = (draftCourse.logos || []).filter((item) => item.id !== logoId);
+    setDraftCourse({
+      ...draftCourse,
+      logos: nextLogos,
+    });
+    void saveHeroBranding(
+      undefined,
+      nextLogos,
+      lang === 'ku' ? 'لۆگۆکە سڕایەوە و پاشەکەوت کرا' : 'Logo removed and saved'
+    );
+  };
+
+  const saveHeroBranding = async (
+    nextBoxes?: CourseExtraInfoBox[],
+    nextLogos?: CourseLogoItem[],
+    successText?: string
+  ) => {
+    if (!draftCourse) return;
+    setSavingBranding(true);
+    try {
+      const res = await fetch(`/api/admin/courses/${draftCourse.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          brandingOnly: true,
+          extraInfoBoxes: nextBoxes !== undefined ? nextBoxes : draftCourse.extra_info_boxes || [],
+          logos: nextLogos !== undefined ? nextLogos : draftCourse.logos || [],
+        }),
+      });
+      if (res.status === 401) {
+        router.replace('/admin/login');
+        return;
+      }
+      const json = (await res.json()) as {
+        ok?: boolean;
+        course?: CourseRecord;
+        error?: string;
+      };
+      if (!res.ok || !json.course) {
+        showToast(
+          json.error ||
+            (lang === 'ku' ? 'پاشەکەوتکردن سەرکەوتوو نەبوو' : 'Failed to save changes')
+        );
+        return;
+      }
+      const updated = json.course;
+      setDraftCourse((prev) =>
+        prev && prev.id === updated.id
+          ? {
+              ...prev,
+              extra_info_boxes: updated.extra_info_boxes,
+              logos: updated.logos,
+            }
+          : prev
+      );
+      setCourses((prev) =>
+        prev.map((bundle) =>
+          bundle.course.id === updated.id ? { ...bundle, course: updated } : bundle
+        )
+      );
+      showToast(successText || dict.savedSuccess);
+      try {
+        const bc = new BroadcastChannel('ta_attendance_sync');
+        bc.postMessage({ type: 'course_updated' });
+        bc.close();
+      } catch {
+        // ignore
+      }
+    } catch {
+      showToast(lang === 'ku' ? 'هەڵەیەک لە پەیوەندیدا ڕوویدا.' : 'Network error');
+    } finally {
+      setSavingBranding(false);
+    }
   };
 
   const handleSaveCourseSettings = async (e: React.FormEvent) => {
@@ -2588,7 +2672,7 @@ export default function AdminDashboard() {
               {(draftCourse.logos?.length ?? 0) < 3 && (
                 <div className="flex gap-2">
                   <input
-                    type="url"
+                    type="text"
                     dir="ltr"
                     value={logoUrlInput}
                     onChange={(e) => setLogoUrlInput(e.target.value)}
@@ -2671,12 +2755,8 @@ export default function AdminDashboard() {
                               )}
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setDraftCourse({
-                                    ...draftCourse,
-                                    logos: arr.filter((item) => item.id !== logo.id),
-                                  })
-                                }
+                                onClick={() => removeDraftLogo(logo.id)}
+                                title={lang === 'ku' ? 'سڕینەوە' : 'Remove'}
                                 className="p-1 rounded hover:bg-rose-50 text-rose-600 cursor-pointer"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
@@ -2706,6 +2786,28 @@ export default function AdminDashboard() {
                   </div>
                 </div>
               )}
+
+              <div className="pt-1 flex justify-end">
+                <button
+                  type="button"
+                  disabled={savingBranding}
+                  onClick={() =>
+                    void saveHeroBranding(
+                      undefined,
+                      draftCourse.logos || [],
+                      lang === 'ku' ? 'لۆگۆکان پاشەکەوت کران' : 'Logos saved'
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-60 cursor-pointer"
+                >
+                  {savingBranding ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  <span>{lang === 'ku' ? 'پاشەکەوتکردنی لۆگۆکان' : 'Save Logos'}</span>
+                </button>
+              </div>
             </div>
 
             {/* Extra Custom Text Boxes with Icons */}
@@ -2836,11 +2938,32 @@ export default function AdminDashboard() {
                 </div>
               )}
 
-              <p className="text-[11px] text-amber-700 font-semibold">
-                {lang === 'ku'
-                  ? 'لەبیرت نەچێت دوای گۆڕینی لۆگۆ یان تێکست بۆکسەکان، کلیک لە دوگمەی «پاشەکەوتکردنی گۆڕانکارییەکان» بکەیت لە خوارەوە.'
-                  : 'Remember to click Save Changes below after updating logos or info boxes.'}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <p className="text-[11px] text-slate-500">
+                  {lang === 'ku'
+                    ? 'سڕینەوەی هەر بۆکسێک یەکسەر لە داتابەیس لادەبرێت. دوای زیادکردن یان گۆڕینی دەق کلیک لە پاشەکەوتکردن بکە.'
+                    : 'Deleting any box saves immediately. Click Save after adding or editing text.'}
+                </p>
+                <button
+                  type="button"
+                  disabled={savingBranding}
+                  onClick={() =>
+                    void saveHeroBranding(
+                      draftCourse.extra_info_boxes || [],
+                      undefined,
+                      lang === 'ku' ? 'تێکست بۆکسەکان پاشەکەوت کران' : 'Text boxes saved'
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-60 cursor-pointer"
+                >
+                  {savingBranding ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  <span>{lang === 'ku' ? 'پاشەکەوتکردنی تێکست بۆکسەکان' : 'Save Text Boxes'}</span>
+                </button>
+              </div>
             </div>
 
             {/* Session Days Editor */}

@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import type { CourseExtraInfoBox, CourseLogoItem } from '@/lib/types';
-import { updateCourseAndSessions } from '@/lib/attendance-repo';
+import {
+  updateCourseAndSessions,
+  updateCourseBranding,
+} from '@/lib/attendance-repo';
 import { getAdminSession } from '@/lib/auth';
 import { getPool } from '@/lib/db';
 import { ensureSchemaReady, isSchemaDriftError } from '@/lib/ensure-schema';
@@ -17,6 +20,7 @@ export async function PATCH(
   try {
     const { id } = await context.params;
     const body = (await request.json()) as {
+      brandingOnly?: boolean;
       titleKu?: string;
       titleEn?: string;
       descriptionKu?: string;
@@ -45,6 +49,32 @@ export async function PATCH(
         isOpen: boolean;
       }>;
     };
+
+    if (body.brandingOnly) {
+      const runBrandingPatch = () =>
+        updateCourseBranding(id, {
+          extraInfoBoxes: Array.isArray(body.extraInfoBoxes)
+            ? body.extraInfoBoxes
+            : undefined,
+          logos: Array.isArray(body.logos) ? body.logos : undefined,
+        });
+
+      let course;
+      try {
+        course = await runBrandingPatch();
+      } catch (err) {
+        if (isSchemaDriftError(err)) {
+          await ensureSchemaReady();
+          course = await runBrandingPatch();
+        } else {
+          throw err;
+        }
+      }
+      if (!course) {
+        return NextResponse.json({ error: 'Course not found' }, { status: 404 });
+      }
+      return NextResponse.json({ ok: true, course });
+    }
 
     if (!body.titleKu?.trim() || !Array.isArray(body.sessions) || body.sessions.length === 0) {
       return NextResponse.json(
