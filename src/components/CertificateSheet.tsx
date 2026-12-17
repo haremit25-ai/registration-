@@ -226,7 +226,7 @@ export function CertificateSheet({
   const showWatermark = config.showWatermark ?? bgMode !== 'custom-image';
   const contentScale = (config.contentScale ?? 100) / 100;
 
-  const orgResolved = resolveCertificateText(config.orgText || '{{org}}', vars);
+  const orgResolved = resolveCertificateText(config.orgText ?? '{{org}}', vars);
   const titleResolved = resolveCertificateText(config.titleText || '', vars);
   const subtitleResolved = resolveCertificateText(config.subtitleText || '', vars);
   const namePrefixResolved = resolveCertificateText(config.namePrefixText || '', vars);
