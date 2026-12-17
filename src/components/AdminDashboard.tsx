@@ -18,9 +18,11 @@ import {
   KeyRound,
   LayoutDashboard,
   Loader2,
+  Lock,
   LogOut,
   MapPin,
   Plus,
+  Power,
   Printer,
   QrCode,
   RefreshCw,
@@ -139,7 +141,9 @@ export default function AdminDashboard() {
   const [ncEndTime, setNcEndTime] = useState('13:00');
   const [ncGrace, setNcGrace] = useState(15);
   const [ncSetDefault, setNcSetDefault] = useState(true);
+  const [ncOnlyDay1Active, setNcOnlyDay1Active] = useState(true);
   const [creatingCourse, setCreatingCourse] = useState(false);
+  const [activatingSessionId, setActivatingSessionId] = useState<string | null>(null);
 
   // Manual check-in modal form
   const [mcSessionId, setMcSessionId] = useState('');
@@ -669,6 +673,37 @@ export default function AdminDashboard() {
     }
   };
 
+  const handleSessionActivation = async (
+    sessionId: string,
+    mode: 'exclusive' | 'toggle' = 'exclusive',
+    isOpen?: boolean
+  ) => {
+    if (!selectedCourseId) return;
+    setActivatingSessionId(sessionId);
+    try {
+      const res = await fetch('/api/admin/sessions/activate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          courseId: selectedCourseId,
+          sessionId,
+          mode,
+          isOpen,
+        }),
+      });
+      if (res.ok) {
+        showToast(
+          lang === 'ku'
+            ? 'دۆخی ڕۆژی چالاک نوێکرایەوە'
+            : 'Active session day updated'
+        );
+        await handleSelectCourse(selectedCourseId);
+      }
+    } finally {
+      setActivatingSessionId(null);
+    }
+  };
+
   const handleDeleteRecord = async (id: string) => {
     const res = await fetch(`/api/admin/attendance?id=${encodeURIComponent(id)}`, {
       method: 'DELETE',
@@ -738,7 +773,7 @@ export default function AdminDashboard() {
           sessionDate: d.toISOString().slice(0, 10),
           startTime: ncStartTime,
           endTime: ncEndTime,
-          isOpen: true,
+          isOpen: ncOnlyDay1Active ? idx === 0 : true,
         };
       });
 
@@ -993,6 +1028,112 @@ export default function AdminDashboard() {
         {/* TAB 1: OVERVIEW & ATTENDANCE */}
         {activeTab === 'overview' && (
           <div className="print:hidden space-y-6">
+            {/* Active Day Control Panel */}
+            {attendanceSessions.length > 0 && (
+              <div className="rounded-3xl border border-teal-200 bg-gradient-to-br from-white to-teal-50/50 p-5 shadow-xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                      <Power className="h-4 w-4 text-teal-600" />
+                      <span>
+                        {lang === 'ku'
+                          ? 'کۆنترۆڵی ڕۆژی چالاک (کارمەند ڕاستەوخۆ دەچێتە سەر ڕۆژی چالاک)'
+                          : 'Active Day Control (Employees automatically land on the active day)'}
+                      </span>
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {lang === 'ku'
+                        ? 'بە یەک کرتە دیاری بکە ئەمڕۆ کام ڕۆژەی خولەکە کراوەیە بۆ خۆتۆمارکردن.'
+                        : 'Activate the active course day with one click; inactive days remain locked.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {attendanceSessions.map((sess) => {
+                    const dayCount = logs.filter((l) => l.session_id === sess.id).length;
+                    const busy = activatingSessionId === sess.id;
+                    return (
+                      <div
+                        key={sess.id}
+                        className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 transition ${
+                          sess.is_open
+                            ? 'border-emerald-500 bg-emerald-50/70 ring-2 ring-emerald-500/15'
+                            : 'border-slate-200 bg-white'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="text-xs font-bold text-teal-700">
+                              {dict.dayPrefix} {sess.day_number}
+                            </p>
+                            <p className="text-sm font-bold text-slate-900">
+                              {lang === 'ku' ? sess.title_ku : sess.title_en || sess.title_ku}
+                            </p>
+                            <p className="text-[11px] text-slate-500 tabular-nums mt-0.5">
+                              {sess.session_date} • {formatTimeShort(sess.start_time)}
+                            </p>
+                          </div>
+
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                              sess.is_open
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {sess.is_open ? (
+                              <>
+                                <CheckCircle2 className="h-3 w-3" />
+                                <span>{lang === 'ku' ? 'چالاکە' : 'Active'}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Lock className="h-3 w-3" />
+                                <span>{dict.closedBadge}</span>
+                              </>
+                            )}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
+                          <span className="text-xs font-semibold text-slate-600 tabular-nums">
+                            {dayCount} {lang === 'ku' ? 'تۆمار' : 'check-ins'}
+                          </span>
+
+                          <div className="flex items-center gap-1.5">
+                            {!sess.is_open ? (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleSessionActivation(sess.id, 'exclusive')}
+                                className="inline-flex items-center gap-1 rounded-xl bg-teal-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-teal-800 disabled:opacity-60 cursor-pointer"
+                              >
+                                <Power className="h-3 w-3" />
+                                <span>
+                                  {lang === 'ku' ? 'چالاککردنی ئەم ڕۆژە' : 'Activate Day'}
+                                </span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleSessionActivation(sess.id, 'toggle', false)}
+                                className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-60 cursor-pointer"
+                              >
+                                <Lock className="h-3 w-3" />
+                                <span>{lang === 'ku' ? 'داخستن' : 'Close'}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* KPI Row */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
@@ -2273,6 +2414,20 @@ export default function AdminDashboard() {
                   {lang === 'ku'
                     ? 'کردنی بە خولی سەرەکی'
                     : 'Set as default course'}
+                </span>
+              </label>
+
+              <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={ncOnlyDay1Active}
+                  onChange={(e) => setNcOnlyDay1Active(e.target.checked)}
+                  className="h-4 w-4 accent-teal-600"
+                />
+                <span>
+                  {lang === 'ku'
+                    ? 'تەنها ڕۆژی یەکەم بە چالاکی دەست پێبکات (ئەدمین ڕۆژەکانی تر چالاک دەکات)'
+                    : 'Activate only Day 1 initially (Admin activates remaining days)'}
                 </span>
               </label>
 

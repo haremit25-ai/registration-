@@ -93,8 +93,8 @@ async function main() {
         await client.query(
           `INSERT INTO public.course_sessions (
             course_id, day_number, title_ku, title_en, session_date, start_time, end_time, is_open
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, true)`,
-          [courseId, d.day, d.ku, d.en, d.date, '09:00:00', '13:00:00']
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [courseId, d.day, d.ku, d.en, d.date, '09:00:00', '13:00:00', d.day === 1]
         );
       }
       console.log('Seeded default 3-day course: staff-training-2026');

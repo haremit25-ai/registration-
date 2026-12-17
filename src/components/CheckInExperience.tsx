@@ -12,6 +12,7 @@ import {
   Hash,
   KeyRound,
   Loader2,
+  Lock,
   MapPin,
   Phone,
   QrCode,
@@ -152,12 +153,14 @@ export default function CheckInExperience({
         setData(json);
 
         if (json.sessions && json.sessions.length > 0) {
+          const openSessions = json.sessions.filter((s) => s.is_open);
           const byDayParam = initialDayParam
-            ? json.sessions.find((s) => s.day_number === initialDayParam)
+            ? openSessions.find((s) => s.day_number === initialDayParam)
             : undefined;
-          const byToday = json.sessions.find((s) => s.session_date === json.zonedNow.date);
-          const firstOpen = json.sessions.find((s) => s.is_open);
-          const chosen = byDayParam || byToday || firstOpen || json.sessions[0];
+          const openToday = openSessions.find((s) => s.session_date === json.zonedNow.date);
+          const firstOpen = openSessions[0];
+          const anyToday = json.sessions.find((s) => s.session_date === json.zonedNow.date);
+          const chosen = byDayParam || openToday || firstOpen || anyToday || json.sessions[0];
           setSelectedSessionId(chosen.id);
         }
       } catch (err) {
@@ -508,20 +511,25 @@ export default function CheckInExperience({
                   const isToday = session.session_date === data.zonedNow.date;
                   const progressItem = progressBySession.get(session.id);
                   const alreadyDone = Boolean(progressItem?.status);
+                  const isOpen = session.is_open;
 
                   return (
                     <button
                       key={session.id}
                       type="button"
+                      disabled={!isOpen}
                       onClick={() => {
+                        if (!isOpen) return;
                         setSelectedSessionId(session.id);
                         setPassResult(null);
                         setErrorMsg('');
                       }}
-                      className={`group relative flex flex-col justify-between rounded-2xl border p-4 text-start transition cursor-pointer ${
-                        isSelected
-                          ? 'border-teal-600 bg-teal-50/70 ring-2 ring-teal-600/20 shadow-sm'
-                          : 'border-slate-200 bg-white hover:border-teal-300 hover:bg-slate-50/60'
+                      className={`group relative flex flex-col justify-between rounded-2xl border p-4 text-start transition ${
+                        !isOpen
+                          ? 'border-slate-200 bg-slate-100/80 opacity-65 cursor-not-allowed'
+                          : isSelected
+                            ? 'border-teal-600 bg-teal-50/70 ring-2 ring-teal-600/20 shadow-sm cursor-pointer'
+                            : 'border-slate-200 bg-white hover:border-teal-300 hover:bg-slate-50/60 cursor-pointer'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2 w-full">
@@ -541,11 +549,20 @@ export default function CheckInExperience({
                             <CheckCircle2 className="h-3 w-3" />
                             {dict.checkedInBadge}
                           </span>
+                        ) : !isOpen ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                            <Lock className="h-3 w-3" />
+                            {dict.closedBadge}
+                          </span>
                         ) : isToday ? (
                           <span className="inline-flex items-center rounded-full bg-teal-600 px-2 py-0.5 text-[11px] font-bold text-white">
                             {dict.todayBadge}
                           </span>
-                        ) : null}
+                        ) : (
+                          <span className="inline-flex items-center rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white">
+                            {lang === 'ku' ? 'چالاکە' : 'Active'}
+                          </span>
+                        )}
                       </div>
 
                       <div className="mt-3 flex items-center justify-between text-xs text-slate-600 tabular-nums w-full">
@@ -558,10 +575,17 @@ export default function CheckInExperience({
                       <div className="mt-2 pt-2 border-t border-slate-200/70 flex items-center justify-between text-[11px] w-full">
                         <span
                           className={`font-semibold ${
-                            session.is_open ? 'text-emerald-700' : 'text-rose-600'
+                            isOpen ? 'text-emerald-700' : 'text-slate-500'
                           }`}
                         >
-                          ● {session.is_open ? dict.openBadge : dict.closedBadge}
+                          ●{' '}
+                          {isOpen
+                            ? lang === 'ku'
+                              ? 'چالاککراوە لەلایەن ئەدمینەوە'
+                              : 'Activated by Admin'
+                            : lang === 'ku'
+                              ? 'چاوەڕوانی چالاککردن'
+                              : 'Awaiting activation'}
                         </span>
                       </div>
                     </button>
@@ -708,6 +732,22 @@ export default function CheckInExperience({
                     <span>{dict.switchEmployeeBtn}</span>
                   </button>
                 </div>
+              </section>
+            ) : !selectedSession?.is_open ? (
+              <section className="rounded-3xl border border-amber-200 bg-white p-8 text-center shadow-sm space-y-3">
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+                  <Lock className="h-7 w-7" />
+                </div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  {lang === 'ku'
+                    ? 'تۆمارکردن لە ئێستادا داخراوە'
+                    : 'Check-In Is Currently Closed'}
+                </h2>
+                <p className="text-sm text-slate-600 max-w-md mx-auto">
+                  {lang === 'ku'
+                    ? 'هیچ ڕۆژێکی خولەکە لە ئێستادا لەلایەن بەڕێوەبەرەوە چالاک نەکراوە. تکایە چاوەڕێ بکە تا ڕۆژی چالاک دەکرێتەوە.'
+                    : 'No training day is currently activated by the administrator. Please check back once the session opens.'}
+                </p>
               </section>
             ) : (
               <section className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm space-y-5">
