@@ -87,6 +87,11 @@ export default function AdminLoginForm() {
   const toggleLang = () => {
     const next: Lang = lang === 'ku' ? 'en' : 'ku';
     setLang(next);
+    if (next === 'en' && adminName === 'بەڕێوەبەر') {
+      setAdminName('Administrator');
+    } else if (next === 'ku' && adminName === 'Administrator') {
+      setAdminName('بەڕێوەبەر');
+    }
     try {
       localStorage.setItem(LANG_STORAGE_KEY, next);
     } catch {
@@ -221,7 +226,7 @@ export default function AdminLoginForm() {
               <>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    {dict.orgNameLabel} (کوردی)
+                    {dict.orgNameLabel} ({lang === 'ku' ? 'کوردی' : 'Kurdish'})
                   </label>
                   <input
                     type="text"

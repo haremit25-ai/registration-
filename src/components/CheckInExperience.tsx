@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import { CourseLogoBar } from '@/components/CourseLogoBar';
 import { InfoBoxIcon } from '@/components/InfoBoxIcon';
-import { t } from '@/lib/i18n';
+import { resolveDepartmentDisplay, t } from '@/lib/i18n';
 import { formatTimeShort, toAsciiDigits } from '@/lib/kurdish-helpers';
 import type {
   AttendanceStatus,
@@ -347,15 +347,8 @@ export default function CheckInExperience({
     return list && list.length > 0 ? list : DEFAULT_DEPARTMENTS;
   }, [data?.departments]);
 
-  const deptDisplayMap = useMemo(() => {
-    const map = new Map<string, string>();
-    (data?.departmentItems || []).forEach((item) => {
-      if (item.name_en && item.name_en.trim()) {
-        map.set(item.name, item.name_en.trim());
-      }
-    });
-    return map;
-  }, [data?.departmentItems]);
+  const formatDeptDisplay = (rawDept: string) =>
+    resolveDepartmentDisplay(rawDept, lang, data?.departmentItems);
 
   const isCustomDepartment =
     customDeptMode || (Boolean(department) && !departmentOptions.includes(department));
@@ -773,7 +766,7 @@ export default function CheckInExperience({
                   <div>
                     <p className="text-xs text-slate-500">{dict.departmentLabel}</p>
                     <p className="font-semibold text-slate-800 mt-0.5">
-                      {passResult.record.department}
+                      {formatDeptDisplay(passResult.record.department)}
                     </p>
                   </div>
                   <div>
@@ -965,7 +958,7 @@ export default function CheckInExperience({
 
                       <div className="flex flex-wrap gap-2 text-xs text-slate-700 pt-1">
                         <span className="rounded-lg bg-white/90 px-2.5 py-1 border border-teal-100">
-                          {savedProfile.department}
+                          {formatDeptDisplay(savedProfile.department)}
                         </span>
                         <span className="rounded-lg bg-white/90 px-2.5 py-1 border border-teal-100 tabular-nums" dir="ltr">
                           {savedProfile.phone}
@@ -1100,9 +1093,7 @@ export default function CheckInExperience({
                               </option>
                               {departmentOptions.map((deptName) => (
                                 <option key={deptName} value={deptName}>
-                                  {lang === 'en'
-                                    ? deptDisplayMap.get(deptName) || deptName
-                                    : deptName}
+                                  {formatDeptDisplay(deptName)}
                                 </option>
                               ))}
                               <option value={OTHER_DEPT_VALUE}>

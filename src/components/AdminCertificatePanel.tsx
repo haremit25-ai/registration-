@@ -45,7 +45,7 @@ import {
   type CertificateRenderVars,
 } from '@/lib/certificate-defaults';
 import { resizeImageFileToDataUrl } from '@/lib/image-utils';
-import { t } from '@/lib/i18n';
+import { resolveDepartmentDisplay, t } from '@/lib/i18n';
 import type { MatrixEmployeeRow } from '@/lib/report-export';
 import type {
   CertificateBackgroundMode,
@@ -651,15 +651,8 @@ export default function AdminCertificatePanel({
 
   const selectedSet = useMemo(() => new Set(selectedEmpIds), [selectedEmpIds]);
 
-  const deptEnMap = useMemo(() => {
-    const map = new Map<string, string>();
-    (departmentItems || []).forEach((item) => {
-      if (item.name_en && item.name_en.trim()) {
-        map.set(item.name, item.name_en.trim());
-      }
-    });
-    return map;
-  }, [departmentItems]);
+  const formatDeptDisplay = (rawDept: string) =>
+    resolveDepartmentDisplay(rawDept, lang, departmentItems);
 
   const buildVarsForEmployee = (emp?: MatrixEmployeeRow): CertificateRenderVars => {
     const dateRange = formatCourseDateRange(sessions);
@@ -683,12 +676,13 @@ export default function AdminCertificatePanel({
     const instKu = course.instructor_name || course.instructor_name_en || '';
     const instEn = course.instructor_name_en || course.instructor_name || '';
 
-    const rawDept = emp
-      ? emp.department
-      : departments[0] || departmentItems?.[0]?.name || 'بەشی نموونە';
-    const mappedDeptEn = deptEnMap.get(rawDept) || (emp ? rawDept : 'Sample Department');
-    const deptKu = emp ? rawDept : departments[0] || 'بەشی نموونە';
-    const deptEn = mappedDeptEn;
+    const rawSampleDept = departments[0] || departmentItems?.[0]?.name || '';
+    const deptKu = emp ? emp.department : rawSampleDept || 'بەشی نموونە';
+    const deptEn = emp
+      ? resolveDepartmentDisplay(emp.department, 'en', departmentItems)
+      : rawSampleDept
+        ? resolveDepartmentDisplay(rawSampleDept, 'en', departmentItems)
+        : 'Sample Department';
 
     return {
       name: emp
@@ -3190,7 +3184,7 @@ export default function AdminCertificatePanel({
                     <option value="all">{dict.allDepts}</option>
                     {departments.map((d) => (
                       <option key={d} value={d}>
-                        {d}
+                        {formatDeptDisplay(d)}
                       </option>
                     ))}
                   </select>
@@ -3268,7 +3262,8 @@ export default function AdminCertificatePanel({
                             <div className="min-w-0">
                               <p className="font-bold text-slate-900 truncate">{emp.fullName}</p>
                               <p className="text-[10px] text-slate-500 truncate">
-                                {emp.department} • {emp.attendedCount}/{totalSessions}
+                                {formatDeptDisplay(emp.department)} • {emp.attendedCount}/
+                                {totalSessions}
                               </p>
                             </div>
                           </label>

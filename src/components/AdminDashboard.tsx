@@ -48,7 +48,7 @@ import AdminCertificatePanel from '@/components/AdminCertificatePanel';
 import AdminReportPanel from '@/components/AdminReportPanel';
 import { CourseLogoBar } from '@/components/CourseLogoBar';
 import { INFO_BOX_ICON_OPTIONS, InfoBoxIcon } from '@/components/InfoBoxIcon';
-import { t } from '@/lib/i18n';
+import { resolveDepartmentDisplay, t } from '@/lib/i18n';
 import { resizeImageFileToDataUrl } from '@/lib/image-utils';
 import { formatTimeShort, toAsciiDigits } from '@/lib/kurdish-helpers';
 import { downloadCsvFile, type MatrixEmployeeRow } from '@/lib/report-export';
@@ -663,6 +663,9 @@ export default function AdminDashboard() {
     }
   };
 
+  const formatDeptDisplay = (rawDept: string) =>
+    resolveDepartmentDisplay(rawDept, lang, departmentsList);
+
   const handleExportCsv = () => {
     const courseSlug = selectedCourseBundle?.course.slug || 'course';
     let rows: string[][] = [];
@@ -685,7 +688,7 @@ export default function AdminDashboard() {
         ...filteredMatrix.map((emp, idx) => [
           String(idx + 1),
           emp.fullName,
-          emp.department,
+          formatDeptDisplay(emp.department),
           emp.phone,
           emp.employeeCode || '',
           ...attendanceSessions.map((s) => {
@@ -711,15 +714,15 @@ export default function AdminDashboard() {
       const header = [
         '#',
         dict.dayPrefix,
-        'Date',
+        lang === 'ku' ? 'بەروار' : 'Date',
         dict.fullNameLabel,
         dict.departmentLabel,
         dict.phoneLabel,
         dict.employeeCodeLabel,
-        'Status',
-        'Minutes Late',
-        'Checked In At',
-        'Method',
+        lang === 'ku' ? 'دۆخ' : 'Status',
+        lang === 'ku' ? 'خولەک دواکەوتن' : 'Minutes Late',
+        dict.checkedInAtLabel,
+        lang === 'ku' ? 'شێواز' : 'Method',
       ];
       rows = [
         header,
@@ -728,10 +731,14 @@ export default function AdminDashboard() {
           String(l.day_number),
           l.session_date,
           l.full_name,
-          l.department,
+          formatDeptDisplay(l.department),
           l.phone,
           l.employee_code || '',
-          l.status,
+          l.status === 'on_time'
+            ? dict.statusOnTime
+            : l.status === 'late'
+              ? dict.statusLate
+              : dict.statusExcused,
           String(l.minutes_late),
           new Date(l.checked_in_at).toLocaleString('en-GB', {
             timeZone: 'Asia/Baghdad',
@@ -1885,7 +1892,7 @@ export default function AdminDashboard() {
                   <option value="all">{dict.allDepts}</option>
                   {departments.map((d) => (
                     <option key={d} value={d}>
-                      {d}
+                      {formatDeptDisplay(d)}
                     </option>
                   ))}
                 </select>
@@ -1979,7 +1986,9 @@ export default function AdminDashboard() {
                                 </p>
                               )}
                             </td>
-                            <td className="px-4 py-3 text-slate-700">{emp.department}</td>
+                            <td className="px-4 py-3 text-slate-700">
+                              {formatDeptDisplay(emp.department)}
+                            </td>
                             <td className="px-4 py-3 tabular-nums text-slate-700" dir="ltr">
                               {emp.phone}
                             </td>
@@ -2088,7 +2097,9 @@ export default function AdminDashboard() {
                                 <p className="text-[11px] text-slate-400">{log.employee_code}</p>
                               )}
                             </td>
-                            <td className="px-4 py-3 text-slate-700">{log.department}</td>
+                            <td className="px-4 py-3 text-slate-700">
+                              {formatDeptDisplay(log.department)}
+                            </td>
                             <td className="px-4 py-3 tabular-nums text-slate-700" dir="ltr">
                               {log.phone}
                             </td>
@@ -2146,6 +2157,7 @@ export default function AdminDashboard() {
             logs={logs}
             matrixRows={matrixRows}
             departments={departments}
+            departmentItems={departmentsList}
           />
         )}
 
@@ -2393,9 +2405,12 @@ export default function AdminDashboard() {
                     {orgDisplay}
                   </p>
                   <h2 className="text-2xl sm:text-3xl font-bold text-slate-900">
-                    {selectedCourseBundle.course.title_ku}
+                    {lang === 'ku'
+                      ? selectedCourseBundle.course.title_ku
+                      : selectedCourseBundle.course.title_en ||
+                        selectedCourseBundle.course.title_ku}
                   </h2>
-                  {selectedCourseBundle.course.title_en && (
+                  {lang === 'ku' && selectedCourseBundle.course.title_en && (
                     <p className="text-sm font-medium text-slate-500">
                       {selectedCourseBundle.course.title_en}
                     </p>
@@ -2432,7 +2447,9 @@ export default function AdminDashboard() {
                       key={s.id}
                       className="rounded-2xl border border-slate-200 bg-slate-50 p-3 text-center"
                     >
-                      <p className="font-bold text-teal-800">{s.title_ku}</p>
+                      <p className="font-bold text-teal-800">
+                        {lang === 'ku' ? s.title_ku : s.title_en || s.title_ku}
+                      </p>
                       <p className="mt-1 font-semibold text-slate-700 tabular-nums">
                         {s.session_date}
                       </p>
@@ -3114,11 +3131,11 @@ export default function AdminDashboard() {
                 {draftSessions.map((sess, idx) => (
                   <div
                     key={sess.id}
-                    className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 grid grid-cols-1 sm:grid-cols-6 gap-3 items-end"
+                    className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end"
                   >
                     <div>
                       <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        {dict.dayPrefix} {idx + 1} (کوردی)
+                        {dict.dayPrefix} {idx + 1} ({lang === 'ku' ? 'کوردی' : 'Kurdish'})
                       </label>
                       <input
                         type="text"
@@ -3128,6 +3145,25 @@ export default function AdminDashboard() {
                           const val = e.target.value;
                           setDraftSessions((prev) =>
                             prev.map((item, i) => (i === idx ? { ...item, title_ku: val } : item))
+                          );
+                        }}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        {dict.dayPrefix} {idx + 1} (English)
+                      </label>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={sess.title_en || ''}
+                        placeholder={`Day ${idx + 1}`}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setDraftSessions((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, title_en: val } : item))
                           );
                         }}
                         className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
@@ -3435,7 +3471,7 @@ export default function AdminDashboard() {
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  {dict.orgNameLabel} (کوردی)
+                  {dict.orgNameLabel} ({lang === 'ku' ? 'کوردی' : 'Kurdish'})
                 </label>
                 <input
                   type="text"
@@ -3824,7 +3860,7 @@ export default function AdminDashboard() {
                 >
                   {attendanceSessions.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.title_ku} ({s.session_date})
+                      {lang === 'ku' ? s.title_ku : s.title_en || s.title_ku} ({s.session_date})
                     </option>
                   ))}
                 </select>

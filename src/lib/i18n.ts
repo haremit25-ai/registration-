@@ -211,6 +211,28 @@ export const translations = {
   },
 } as const;
 
+export const DEFAULT_DEPARTMENT_EN_MAP: Record<string, string> = {
+  'کارگێڕی و سەرچاوە مرۆییەکان (HR)': 'Administration & Human Resources (HR)',
+  'تەکنەلۆژیای زانیاری (IT)': 'Information Technology (IT)',
+  'ژمێریاری و دارایی': 'Accounting & Finance',
+  'پەیوەندییەکان و ڕاگەیاندن': 'Communications & Media',
+  'کاروباری یاسایی': 'Legal Affairs',
+  'خزمەتگوزاری و لۆجستیک': 'Services & Logistics',
+};
+
+export function resolveDepartmentDisplay(
+  rawDept: string,
+  lang: Lang,
+  departmentItems?: Array<{ name: string; name_en?: string | null }>
+): string {
+  if (!rawDept || lang === 'ku') return rawDept;
+  const hit = departmentItems?.find(
+    (item) => item.name === rawDept && item.name_en && item.name_en.trim()
+  );
+  if (hit?.name_en) return hit.name_en.trim();
+  return DEFAULT_DEPARTMENT_EN_MAP[rawDept] || rawDept;
+}
+
 export function t(lang: Lang) {
   return translations[lang];
 }

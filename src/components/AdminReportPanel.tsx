@@ -13,7 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 import { CourseLogoBar } from '@/components/CourseLogoBar';
-import { t } from '@/lib/i18n';
+import { resolveDepartmentDisplay, t } from '@/lib/i18n';
 import { formatTimeShort } from '@/lib/kurdish-helpers';
 import { downloadCsvFile, type MatrixEmployeeRow } from '@/lib/report-export';
 import type {
@@ -21,6 +21,7 @@ import type {
   AttendanceStatus,
   CourseRecord,
   CourseSessionAdmin,
+  DepartmentItem,
   Lang,
 } from '@/lib/types';
 
@@ -42,6 +43,7 @@ interface AdminReportPanelProps {
   logs: AttendanceLogItem[];
   matrixRows: MatrixEmployeeRow[];
   departments: string[];
+  departmentItems?: DepartmentItem[];
 }
 
 function formatBaghdadTime(iso: string): string {
@@ -65,8 +67,11 @@ export default function AdminReportPanel({
   logs,
   matrixRows,
   departments,
+  departmentItems,
 }: AdminReportPanelProps) {
   const dict = t(lang);
+  const formatDept = (rawDept: string) =>
+    resolveDepartmentDisplay(rawDept, lang, departmentItems);
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -309,7 +314,9 @@ export default function AdminReportPanel({
   const filterSummaryText = useMemo(() => {
     const parts: string[] = [];
     if (deptFilter !== 'all') {
-      parts.push(`${dict.departmentLabel}: ${deptFilter}`);
+      parts.push(
+        `${dict.departmentLabel}: ${resolveDepartmentDisplay(deptFilter, lang, departmentItems)}`
+      );
     }
     if (activeDayFilter !== 'all') {
       const dayObj = sessions.find((s) => s.id === activeDayFilter);
@@ -346,6 +353,7 @@ export default function AdminReportPanel({
     targetDayForAbsent,
     dict,
     lang,
+    departmentItems,
   ]);
 
   const exportFullReportCsv = () => {
@@ -413,7 +421,7 @@ export default function AdminReportPanel({
         return [
           String(idx + 1),
           emp.fullName,
-          emp.department,
+          formatDept(emp.department),
           ...(includePhone ? [emp.phone] : []),
           emp.employeeCode || '',
           ...visibleSessions.map((s) => formatRecordCell(emp.bySessionId.get(s.id))),
@@ -446,7 +454,7 @@ export default function AdminReportPanel({
       ],
       ...departmentBreakdown.map((d, idx) => [
         String(idx + 1),
-        d.department,
+        formatDept(d.department),
         String(d.employees),
         String(d.completers),
         String(d.checkins),
@@ -478,7 +486,7 @@ export default function AdminReportPanel({
         String(l.day_number),
         l.session_date,
         l.full_name,
-        l.department,
+        formatDept(l.department),
         ...(includePhone ? [l.phone] : []),
         l.employee_code || '',
         l.status,
@@ -573,7 +581,7 @@ export default function AdminReportPanel({
             <option value="all">{dict.allDepts}</option>
             {departments.map((d) => (
               <option key={d} value={d}>
-                {d}
+                {formatDept(d)}
               </option>
             ))}
           </select>
@@ -873,7 +881,7 @@ export default function AdminReportPanel({
                   {departmentBreakdown.map((dept) => (
                     <tr key={dept.department}>
                       <td className="px-3.5 py-2.5 font-bold text-slate-900">
-                        {dept.department}
+                        {formatDept(dept.department)}
                       </td>
                       <td className="px-3.5 py-2.5 text-center font-bold tabular-nums">
                         {dept.employees}
@@ -967,7 +975,7 @@ export default function AdminReportPanel({
                             </p>
                           )}
                         </td>
-                        <td className="px-3 py-2.5 text-slate-700">{emp.department}</td>
+                        <td className="px-3 py-2.5 text-slate-700">{formatDept(emp.department)}</td>
                         {includePhone && (
                           <td className="px-3 py-2.5 tabular-nums text-slate-600" dir="ltr">
                             {emp.phone}
