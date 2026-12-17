@@ -43,10 +43,12 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import AdminCertificatePanel from '@/components/AdminCertificatePanel';
 import AdminReportPanel from '@/components/AdminReportPanel';
 import { CourseLogoBar } from '@/components/CourseLogoBar';
 import { INFO_BOX_ICON_OPTIONS, InfoBoxIcon } from '@/components/InfoBoxIcon';
 import { t } from '@/lib/i18n';
+import { resizeImageFileToDataUrl } from '@/lib/image-utils';
 import { formatTimeShort, toAsciiDigits } from '@/lib/kurdish-helpers';
 import { downloadCsvFile, type MatrixEmployeeRow } from '@/lib/report-export';
 import type {
@@ -71,43 +73,6 @@ interface SessionState {
   vercelUrl?: string;
 }
 
-function resizeLogoImage(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Failed to read image file'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Invalid image file'));
-      img.onload = () => {
-        const maxSide = 400;
-        let width = img.naturalWidth || 200;
-        let height = img.naturalHeight || 200;
-        if (width > maxSide || height > maxSide) {
-          const ratio = Math.min(maxSide / width, maxSide / height);
-          width = Math.max(1, Math.round(width * ratio));
-          height = Math.max(1, Math.round(height * ratio));
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Canvas unavailable'));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-        let dataUrl = canvas.toDataURL('image/png');
-        if (dataUrl.length > 420_000) {
-          dataUrl = canvas.toDataURL('image/webp', 0.86);
-        }
-        resolve(dataUrl);
-      };
-      img.src = String(reader.result || '');
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
 interface AdminCourseBundle {
   course: CourseRecord;
   sessions: CourseSessionAdmin[];
@@ -126,7 +91,7 @@ interface AdminUserRow {
   created_at: string;
 }
 
-type AdminTab = 'overview' | 'reports' | 'qr' | 'settings' | 'security';
+type AdminTab = 'overview' | 'reports' | 'certificates' | 'qr' | 'settings' | 'security';
 
 const LANG_STORAGE_KEY = 'ta_lang_v1';
 
@@ -1036,7 +1001,7 @@ export default function AdminDashboard() {
     }
     setUploadingLogo(true);
     try {
-      const dataUrl = await resizeLogoImage(file);
+      const dataUrl = await resizeImageFileToDataUrl(file, { maxSide: 400, preferPng: true });
       const nextLogo: CourseLogoItem = {
         id: `logo-${Date.now()}`,
         url: dataUrl,
@@ -1530,6 +1495,7 @@ export default function AdminDashboard() {
             [
               { id: 'overview', label: dict.tabOverview, icon: Users },
               { id: 'reports', label: dict.tabReports, icon: FileText },
+              { id: 'certificates', label: dict.tabCertificates, icon: Award },
               { id: 'qr', label: dict.tabQrStudio, icon: QrCode },
               { id: 'settings', label: dict.tabCourseSettings, icon: Settings },
               { id: 'security', label: dict.tabSecurity, icon: KeyRound },
@@ -2116,6 +2082,32 @@ export default function AdminDashboard() {
             logs={logs}
             matrixRows={matrixRows}
             departments={departments}
+          />
+        )}
+
+        {/* TAB: CERTIFICATES STUDIO & PRINT */}
+        {activeTab === 'certificates' && selectedCourseBundle && (
+          <AdminCertificatePanel
+            key={selectedCourseBundle.course.id}
+            lang={lang}
+            orgDisplay={orgDisplay}
+            course={selectedCourseBundle.course}
+            sessions={attendanceSessions}
+            matrixRows={matrixRows}
+            departments={departments}
+            showToast={showToast}
+            onCourseUpdated={(updatedCourse) => {
+              setCourses((prev) =>
+                prev.map((bundle) =>
+                  bundle.course.id === updatedCourse.id
+                    ? { ...bundle, course: updatedCourse }
+                    : bundle
+                )
+              );
+              setDraftCourse((prev) =>
+                prev && prev.id === updatedCourse.id ? updatedCourse : prev
+              );
+            }}
           />
         )}
 

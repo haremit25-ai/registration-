@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS public.courses (
   hide_day_selector boolean NOT NULL DEFAULT false,
   extra_info_boxes jsonb NOT NULL DEFAULT '[]'::jsonb,
   logos jsonb NOT NULL DEFAULT '[]'::jsonb,
+  certificate_config jsonb NOT NULL DEFAULT '{}'::jsonb,
   is_active boolean NOT NULL DEFAULT true,
   is_default boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -61,7 +62,8 @@ CREATE TABLE IF NOT EXISTS public.courses (
 ALTER TABLE public.courses
   ADD COLUMN IF NOT EXISTS hide_day_selector boolean NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS extra_info_boxes jsonb NOT NULL DEFAULT '[]'::jsonb,
-  ADD COLUMN IF NOT EXISTS logos jsonb NOT NULL DEFAULT '[]'::jsonb;
+  ADD COLUMN IF NOT EXISTS logos jsonb NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS certificate_config jsonb NOT NULL DEFAULT '{}'::jsonb;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_courses_single_default
   ON public.courses (is_default)

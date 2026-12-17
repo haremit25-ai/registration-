@@ -32,6 +32,64 @@ export interface CourseLogoItem {
   alt?: string;
 }
 
+export type CertificateFontKey =
+  | 'noto-arabic'
+  | 'classic-serif'
+  | 'naskh-traditional'
+  | 'modern-sans'
+  | 'editorial-display';
+
+export interface CertificateCustomBackground {
+  id: string;
+  name: string;
+  imageUrl: string;
+}
+
+export interface CertificateSignature {
+  id: string;
+  name: string;
+  title: string;
+  imageUrl: string;
+  heightPx?: number;
+}
+
+export interface CertificateConfig {
+  templateId?: string;
+  customBackgrounds?: CertificateCustomBackground[];
+  activeCustomBgId?: string | null;
+  bgOverlayOpacity?: number;
+  orientation?: 'landscape' | 'portrait';
+  direction?: 'auto' | 'rtl' | 'ltr';
+  accentColor?: string;
+  orgText?: string;
+  titleText?: string;
+  subtitleText?: string;
+  namePrefixText?: string;
+  bodyText?: string;
+  footerNoteText?: string;
+  issueDateText?: string;
+  serialFormat?: string;
+  titleFont?: CertificateFontKey;
+  titleSizePx?: number;
+  titleColor?: string;
+  nameFont?: CertificateFontKey;
+  nameSizePx?: number;
+  nameColor?: string;
+  nameBold?: boolean;
+  nameItalic?: boolean;
+  bodyFont?: CertificateFontKey;
+  bodySizePx?: number;
+  bodyColor?: string;
+  textAlign?: 'center' | 'right' | 'left';
+  useCourseLogos?: boolean;
+  logos?: CourseLogoItem[];
+  logoHeightPx?: number;
+  signatures?: CertificateSignature[];
+  showSeal?: boolean;
+  sealLabel?: string;
+  sealImageUrl?: string;
+}
+
 export interface CourseRecord {
   id: string;
   slug: string;
@@ -50,6 +108,7 @@ export interface CourseRecord {
   hide_day_selector: boolean;
   extra_info_boxes: CourseExtraInfoBox[];
   logos: CourseLogoItem[];
+  certificate_config?: CertificateConfig;
   is_active: boolean;
   is_default: boolean;
   created_at: string;

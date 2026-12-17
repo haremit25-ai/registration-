@@ -10,6 +10,10 @@ import {
 import type {
   AttendanceLogItem,
   AttendanceStatus,
+  CertificateConfig,
+  CertificateCustomBackground,
+  CertificateFontKey,
+  CertificateSignature,
   CourseExtraInfoBox,
   CourseLogoItem,
   CourseRecord,
@@ -36,14 +40,161 @@ const VALID_INFO_ICONS = new Set<InfoBoxIconName>([
   'bell',
 ]);
 
-function isSafeLogoUrl(raw: string): boolean {
+function isSafeImageUrl(raw: string, maxLen = 600_000): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return false;
   if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) return true;
   if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-z0-9+/=]+$/i.test(trimmed)) {
-    return trimmed.length <= 600_000;
+    return trimmed.length <= maxLen;
   }
   return false;
+}
+
+const VALID_CERT_FONTS = new Set<CertificateFontKey>([
+  'noto-arabic',
+  'classic-serif',
+  'naskh-traditional',
+  'modern-sans',
+  'editorial-display',
+]);
+
+function clampNum(val: unknown, min: number, max: number): number | undefined {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return undefined;
+  return Math.min(max, Math.max(min, Math.round(val)));
+}
+
+function safeColor(val: unknown): string | undefined {
+  if (typeof val !== 'string') return undefined;
+  const trimmed = val.trim();
+  if (/^#[0-9a-f]{3,8}$/i.test(trimmed)) return trimmed;
+  return undefined;
+}
+
+export function sanitizeCertificateConfig(raw: unknown): CertificateConfig {
+  if (!raw || typeof raw !== 'object') return {};
+  const rec = raw as Record<string, unknown>;
+  const out: CertificateConfig = {};
+
+  if (typeof rec.templateId === 'string' && rec.templateId.trim()) {
+    out.templateId = rec.templateId.trim().slice(0, 64);
+  }
+  if (typeof rec.activeCustomBgId === 'string' && rec.activeCustomBgId.trim()) {
+    out.activeCustomBgId = rec.activeCustomBgId.trim().slice(0, 64);
+  } else if (rec.activeCustomBgId === null) {
+    out.activeCustomBgId = null;
+  }
+
+  if (Array.isArray(rec.customBackgrounds)) {
+    const bgs: CertificateCustomBackground[] = [];
+    for (let i = 0; i < rec.customBackgrounds.length && bgs.length < 8; i += 1) {
+      const item = rec.customBackgrounds[i];
+      if (!item || typeof item !== 'object') continue;
+      const bg = item as Record<string, unknown>;
+      const imageUrl = typeof bg.imageUrl === 'string' ? bg.imageUrl.trim() : '';
+      if (!isSafeImageUrl(imageUrl, 2_200_000)) continue;
+      bgs.push({
+        id:
+          typeof bg.id === 'string' && bg.id.trim()
+            ? bg.id.trim().slice(0, 64)
+            : `bg-${i + 1}`,
+        name:
+          typeof bg.name === 'string' && bg.name.trim()
+            ? bg.name.trim().slice(0, 80)
+            : `Template ${i + 1}`,
+        imageUrl,
+      });
+    }
+    out.customBackgrounds = bgs;
+  }
+
+  out.bgOverlayOpacity = clampNum(rec.bgOverlayOpacity, 0, 95);
+  if (rec.orientation === 'landscape' || rec.orientation === 'portrait') {
+    out.orientation = rec.orientation;
+  }
+  if (rec.direction === 'auto' || rec.direction === 'rtl' || rec.direction === 'ltr') {
+    out.direction = rec.direction;
+  }
+  out.accentColor = safeColor(rec.accentColor);
+
+  const textKeys = [
+    'orgText',
+    'titleText',
+    'subtitleText',
+    'namePrefixText',
+    'bodyText',
+    'footerNoteText',
+    'issueDateText',
+    'serialFormat',
+    'sealLabel',
+  ] as const;
+  for (const k of textKeys) {
+    if (typeof rec[k] === 'string') {
+      out[k] = (rec[k] as string).slice(0, 2500);
+    }
+  }
+
+  if (typeof rec.titleFont === 'string' && VALID_CERT_FONTS.has(rec.titleFont as CertificateFontKey)) {
+    out.titleFont = rec.titleFont as CertificateFontKey;
+  }
+  out.titleSizePx = clampNum(rec.titleSizePx, 16, 72);
+  out.titleColor = safeColor(rec.titleColor);
+
+  if (typeof rec.nameFont === 'string' && VALID_CERT_FONTS.has(rec.nameFont as CertificateFontKey)) {
+    out.nameFont = rec.nameFont as CertificateFontKey;
+  }
+  out.nameSizePx = clampNum(rec.nameSizePx, 18, 76);
+  out.nameColor = safeColor(rec.nameColor);
+  if (typeof rec.nameBold === 'boolean') out.nameBold = rec.nameBold;
+  if (typeof rec.nameItalic === 'boolean') out.nameItalic = rec.nameItalic;
+
+  if (typeof rec.bodyFont === 'string' && VALID_CERT_FONTS.has(rec.bodyFont as CertificateFontKey)) {
+    out.bodyFont = rec.bodyFont as CertificateFontKey;
+  }
+  out.bodySizePx = clampNum(rec.bodySizePx, 11, 36);
+  out.bodyColor = safeColor(rec.bodyColor);
+  if (rec.textAlign === 'center' || rec.textAlign === 'right' || rec.textAlign === 'left') {
+    out.textAlign = rec.textAlign;
+  }
+
+  if (typeof rec.useCourseLogos === 'boolean') out.useCourseLogos = rec.useCourseLogos;
+  if (Array.isArray(rec.logos)) {
+    out.logos = sanitizeCourseLogos(rec.logos, 5);
+  }
+  out.logoHeightPx = clampNum(rec.logoHeightPx, 28, 120);
+
+  if (Array.isArray(rec.signatures)) {
+    const sigs: CertificateSignature[] = [];
+    for (let i = 0; i < rec.signatures.length && sigs.length < 3; i += 1) {
+      const item = rec.signatures[i];
+      if (!item || typeof item !== 'object') continue;
+      const sig = item as Record<string, unknown>;
+      const imageUrl = typeof sig.imageUrl === 'string' ? sig.imageUrl.trim() : '';
+      if (imageUrl && !isSafeImageUrl(imageUrl, 600_000)) continue;
+      sigs.push({
+        id:
+          typeof sig.id === 'string' && sig.id.trim()
+            ? sig.id.trim().slice(0, 64)
+            : `sig-${i + 1}`,
+        name: typeof sig.name === 'string' ? sig.name.slice(0, 120) : '',
+        title: typeof sig.title === 'string' ? sig.title.slice(0, 120) : '',
+        imageUrl,
+        heightPx: clampNum(sig.heightPx, 24, 120),
+      });
+    }
+    out.signatures = sigs;
+  }
+
+  if (typeof rec.showSeal === 'boolean') out.showSeal = rec.showSeal;
+  if (typeof rec.sealImageUrl === 'string') {
+    const trimmed = rec.sealImageUrl.trim();
+    if (!trimmed) {
+      out.sealImageUrl = '';
+    } else if (isSafeImageUrl(trimmed, 600_000)) {
+      out.sealImageUrl = trimmed;
+    }
+  }
+
+  return out;
 }
 
 export function sanitizeExtraInfoBoxes(raw: unknown): CourseExtraInfoBox[] {
@@ -71,15 +222,15 @@ export function sanitizeExtraInfoBoxes(raw: unknown): CourseExtraInfoBox[] {
   return out;
 }
 
-export function sanitizeCourseLogos(raw: unknown): CourseLogoItem[] {
+export function sanitizeCourseLogos(raw: unknown, maxCount = 3): CourseLogoItem[] {
   if (!Array.isArray(raw)) return [];
   const out: CourseLogoItem[] = [];
-  for (let i = 0; i < raw.length && out.length < 3; i += 1) {
+  for (let i = 0; i < raw.length && out.length < maxCount; i += 1) {
     const item = raw[i];
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
     const url = typeof rec.url === 'string' ? rec.url.trim() : '';
-    if (!isSafeLogoUrl(url)) continue;
+    if (!isSafeImageUrl(url)) continue;
     const alt = typeof rec.alt === 'string' ? rec.alt.trim().slice(0, 120) : undefined;
     out.push({
       id:
@@ -136,6 +287,7 @@ function mapCourse(row: Record<string, unknown>): CourseRecord {
     hide_day_selector: Boolean(row.hide_day_selector),
     extra_info_boxes: sanitizeExtraInfoBoxes(row.extra_info_boxes),
     logos: sanitizeCourseLogos(row.logos),
+    certificate_config: sanitizeCertificateConfig(row.certificate_config),
     is_active: Boolean(row.is_active),
     is_default: Boolean(row.is_default),
     created_at: new Date(String(row.created_at)).toISOString(),
@@ -230,7 +382,10 @@ export async function getPublicCourseWithSessions(slug?: string): Promise<{
     };
   }
 
-  const course = mapCourse(courseRow);
+  const course = {
+    ...mapCourse(courseRow),
+    certificate_config: undefined,
+  };
   const sessionsRes = await pool.query(
     `SELECT id, course_id, day_number, title_ku, title_en, session_date, start_time, end_time, is_open
      FROM public.course_sessions
@@ -1117,6 +1272,24 @@ export async function updateCourseBranding(
     ]
   );
 
+  if (res.rows.length === 0) return null;
+  return mapCourse(res.rows[0]);
+}
+
+export async function updateCourseCertificateConfig(
+  courseId: string,
+  certificateConfig: CertificateConfig
+): Promise<CourseRecord | null> {
+  const pool = getPool();
+  const cleanConfig = sanitizeCertificateConfig(certificateConfig);
+  const res = await pool.query(
+    `UPDATE public.courses
+     SET certificate_config = $2::jsonb,
+         updated_at = now()
+     WHERE id = $1
+     RETURNING *`,
+    [courseId, JSON.stringify(cleanConfig)]
+  );
   if (res.rows.length === 0) return null;
   return mapCourse(res.rows[0]);
 }

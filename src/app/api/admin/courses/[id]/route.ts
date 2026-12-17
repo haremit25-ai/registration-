@@ -1,8 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import type { CourseExtraInfoBox, CourseLogoItem } from '@/lib/types';
+import type {
+  CertificateConfig,
+  CourseExtraInfoBox,
+  CourseLogoItem,
+} from '@/lib/types';
 import {
   updateCourseAndSessions,
   updateCourseBranding,
+  updateCourseCertificateConfig,
 } from '@/lib/attendance-repo';
 import { getAdminSession } from '@/lib/auth';
 import { getPool } from '@/lib/db';
@@ -21,6 +26,8 @@ export async function PATCH(
     const { id } = await context.params;
     const body = (await request.json()) as {
       brandingOnly?: boolean;
+      certificateOnly?: boolean;
+      certificateConfig?: CertificateConfig;
       titleKu?: string;
       titleEn?: string;
       descriptionKu?: string;
@@ -66,6 +73,27 @@ export async function PATCH(
         if (isSchemaDriftError(err)) {
           await ensureSchemaReady();
           course = await runBrandingPatch();
+        } else {
+          throw err;
+        }
+      }
+      if (!course) {
+        return NextResponse.json({ error: 'Course not found' }, { status: 404 });
+      }
+      return NextResponse.json({ ok: true, course });
+    }
+
+    if (body.certificateOnly) {
+      const runCertPatch = () =>
+        updateCourseCertificateConfig(id, body.certificateConfig || {});
+
+      let course;
+      try {
+        course = await runCertPatch();
+      } catch (err) {
+        if (isSchemaDriftError(err)) {
+          await ensureSchemaReady();
+          course = await runCertPatch();
         } else {
           throw err;
         }
