@@ -535,10 +535,6 @@ export default function CheckInExperience({
                     <Sparkles className="h-3.5 w-3.5" />
                     {data.sessions.length} {lang === 'ku' ? 'ڕۆژ' : 'Days'}
                   </span>
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-slate-200 tabular-nums">
-                    <Clock className="h-3.5 w-3.5 text-teal-300" />
-                    {data.zonedNow.date} • {data.zonedNow.time.slice(0, 5)}
-                  </span>
                 </div>
 
                 <div>
