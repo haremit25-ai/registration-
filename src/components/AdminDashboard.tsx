@@ -19,6 +19,7 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  FileText,
   Globe,
   ImagePlus,
   KeyRound,
@@ -42,10 +43,12 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import AdminReportPanel from '@/components/AdminReportPanel';
 import { CourseLogoBar } from '@/components/CourseLogoBar';
 import { INFO_BOX_ICON_OPTIONS, InfoBoxIcon } from '@/components/InfoBoxIcon';
 import { t } from '@/lib/i18n';
 import { formatTimeShort, toAsciiDigits } from '@/lib/kurdish-helpers';
+import { downloadCsvFile, type MatrixEmployeeRow } from '@/lib/report-export';
 import type {
   AttendanceLogItem,
   AttendanceStatus,
@@ -114,17 +117,6 @@ interface AdminCourseBundle {
   };
 }
 
-interface MatrixEmployeeRow {
-  employeeId: string;
-  fullName: string;
-  department: string;
-  phone: string;
-  employeeCode: string | null;
-  jobTitle: string | null;
-  bySessionId: Map<string, AttendanceLogItem>;
-  attendedCount: number;
-}
-
 interface AdminUserRow {
   id: string;
   username: string;
@@ -134,7 +126,7 @@ interface AdminUserRow {
   created_at: string;
 }
 
-type AdminTab = 'overview' | 'qr' | 'settings' | 'security';
+type AdminTab = 'overview' | 'reports' | 'qr' | 'settings' | 'security';
 
 const LANG_STORAGE_KEY = 'ta_lang_v1';
 
@@ -777,16 +769,7 @@ export default function AdminDashboard() {
       filename = `${courseSlug}-logs.csv`;
     }
 
-    const escapeCell = (cell: string) => `"${cell.replace(/"/g, '""')}"`;
-    const csvContent =
-      '\uFEFF' + rows.map((r) => r.map(escapeCell).join(',')).join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadCsvFile(filename, rows);
   };
 
   const handleUpdateRecordStatus = async (
@@ -1546,6 +1529,7 @@ export default function AdminDashboard() {
           {(
             [
               { id: 'overview', label: dict.tabOverview, icon: Users },
+              { id: 'reports', label: dict.tabReports, icon: FileText },
               { id: 'qr', label: dict.tabQrStudio, icon: QrCode },
               { id: 'settings', label: dict.tabCourseSettings, icon: Settings },
               { id: 'security', label: dict.tabSecurity, icon: KeyRound },
@@ -1839,6 +1823,15 @@ export default function AdminDashboard() {
                     <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-400" />
                     <span>{dict.exportCsvBtn}</span>
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('reports')}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-teal-800 cursor-pointer"
+                  >
+                    <FileText className="h-3.5 w-3.5 text-teal-200" />
+                    <span>{lang === 'ku' ? 'دەرهێنانی ڕاپۆرت (PDF / Excel)' : 'Full Reports'}</span>
+                  </button>
                 </div>
               </div>
 
@@ -2110,6 +2103,20 @@ export default function AdminDashboard() {
               )}
             </div>
           </div>
+        )}
+
+        {/* TAB: REPORTS & EXPORTS */}
+        {activeTab === 'reports' && selectedCourseBundle && (
+          <AdminReportPanel
+            lang={lang}
+            orgDisplay={orgDisplay}
+            adminName={sessionState.adminName}
+            course={selectedCourseBundle.course}
+            sessions={attendanceSessions}
+            logs={logs}
+            matrixRows={matrixRows}
+            departments={departments}
+          />
         )}
 
         {/* TAB 2: QR CODE & PRINT STUDIO */}
