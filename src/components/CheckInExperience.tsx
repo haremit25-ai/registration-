@@ -989,6 +989,10 @@ export default function CheckInExperience({
                             className="w-full rounded-xl border border-slate-300 bg-white ps-10 pe-4 py-3 text-sm focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20 focus:outline-none"
                           />
                         </div>
+                        <p className="mt-1.5 flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-2 text-[11px] font-semibold text-amber-900">
+                          <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                          <span>{dict.passportNameNotice}</span>
+                        </p>
                       </div>
 
                       <div>
