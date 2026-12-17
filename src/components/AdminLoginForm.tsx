@@ -113,18 +113,18 @@ export default function AdminLoginForm() {
         body: JSON.stringify(
           isSetup
             ? {
-                action: 'setup',
-                username: username.trim() || adminName,
-                adminName: adminName.trim(),
-                organizationNameKu: orgKu.trim(),
-                organizationNameEn: orgEn.trim(),
-                password,
-              }
+              action: 'setup',
+              username: username.trim() || adminName,
+              adminName: adminName.trim(),
+              organizationNameKu: orgKu.trim(),
+              organizationNameEn: orgEn.trim(),
+              password,
+            }
             : {
-                action: 'login',
-                username: username.trim(),
-                password,
-              }
+              action: 'login',
+              username: username.trim(),
+              password,
+            }
         ),
       });
 
