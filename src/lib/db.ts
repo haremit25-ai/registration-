@@ -1,5 +1,8 @@
-import { Pool } from 'pg';
+import pg, { type Pool } from 'pg';
 import { attachDatabasePool } from '@vercel/functions';
+
+// Keep PostgreSQL DATE (OID 1082) as literal "YYYY-MM-DD" strings to prevent UTC timezone day-shifts.
+pg.types.setTypeParser(1082, (val: string) => val);
 
 let pool: Pool | null = null;
 
@@ -22,7 +25,7 @@ export function getPool(): Pool {
     throw new Error('Missing POSTGRES_URL environment variable.');
   }
 
-  pool = new Pool({
+  pool = new pg.Pool({
     connectionString: sanitizeConnectionString(raw),
     ssl: { rejectUnauthorized: false },
     max: 10,
@@ -32,4 +35,3 @@ export function getPool(): Pool {
   attachDatabasePool(pool);
   return pool;
 }
-

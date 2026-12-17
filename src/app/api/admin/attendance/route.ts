@@ -1,15 +1,18 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, connection } from 'next/server';
 import { metric } from '@vercel/functions';
 import {
   adminManualCheckIn,
+  deleteCourseParticipant,
   getAdminCourseAttendance,
 } from '@/lib/attendance-repo';
+import { ensureSchemaReady, isSchemaDriftError } from '@/lib/ensure-schema';
 import { getAdminSession } from '@/lib/auth';
 import { getPool } from '@/lib/db';
 import { normalizePhone } from '@/lib/kurdish-helpers';
 import type { AttendanceStatus } from '@/lib/types';
 
 export async function GET(request: NextRequest) {
+  await connection();
   const session = await getAdminSession();
   if (!session) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -21,12 +24,23 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'courseId is required' }, { status: 400 });
     }
 
-    const data = await getAdminCourseAttendance(courseId);
-    if (!data.course) {
-      return NextResponse.json({ error: 'Course not found' }, { status: 404 });
+    try {
+      const data = await getAdminCourseAttendance(courseId);
+      if (!data.course) {
+        return NextResponse.json({ error: 'Course not found' }, { status: 404 });
+      }
+      return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } });
+    } catch (err) {
+      if (isSchemaDriftError(err)) {
+        await ensureSchemaReady();
+        const data = await getAdminCourseAttendance(courseId);
+        if (!data.course) {
+          return NextResponse.json({ error: 'Course not found' }, { status: 404 });
+        }
+        return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } });
+      }
+      throw err;
     }
-
-    return NextResponse.json(data);
   } catch (error) {
     console.error('Failed to get attendance:', error);
     return NextResponse.json({ error: 'Failed to load attendance' }, { status: 500 });
@@ -132,8 +146,19 @@ export async function DELETE(request: NextRequest) {
 
   try {
     const id = request.nextUrl.searchParams.get('id');
+    const employeeId = request.nextUrl.searchParams.get('employeeId');
+    const courseId = request.nextUrl.searchParams.get('courseId');
+
+    if (employeeId && courseId) {
+      await deleteCourseParticipant(courseId, employeeId);
+      return NextResponse.json({ ok: true });
+    }
+
     if (!id) {
-      return NextResponse.json({ error: 'id is required' }, { status: 400 });
+      return NextResponse.json(
+        { error: 'id or (employeeId and courseId) is required' },
+        { status: 400 }
+      );
     }
 
     const pool = getPool();

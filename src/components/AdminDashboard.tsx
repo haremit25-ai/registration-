@@ -13,6 +13,8 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   Globe,
   KeyRound,
@@ -100,6 +102,7 @@ export default function AdminDashboard() {
   const [attendanceSessions, setAttendanceSessions] = useState<CourseSessionAdmin[]>([]);
   const [logs, setLogs] = useState<AttendanceLogItem[]>([]);
   const [loadingData, setLoadingData] = useState(false);
+  const [liveSync, setLiveSync] = useState(true);
   const [toastMsg, setToastMsg] = useState('');
 
   // Overview filters
@@ -125,6 +128,7 @@ export default function AdminDashboard() {
   const [draftCourse, setDraftCourse] = useState<CourseRecord | null>(null);
   const [draftSessions, setDraftSessions] = useState<CourseSessionAdmin[]>([]);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsError, setSettingsError] = useState('');
 
   // Modals
   const [showNewCourseModal, setShowNewCourseModal] = useState(false);
@@ -347,6 +351,62 @@ export default function AdminDashboard() {
       active = false;
     };
   }, [sessionState?.authenticated]);
+
+  // Live Auto-Sync: reflect new employee QR check-ins immediately without manual refresh
+  useEffect(() => {
+    if (!sessionState?.authenticated || !selectedCourseId || !liveSync || activeTab !== 'overview') {
+      return;
+    }
+
+    let cancelled = false;
+    const syncNow = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      try {
+        const res = await fetch(
+          `/api/admin/attendance?courseId=${encodeURIComponent(selectedCourseId)}`,
+          { cache: 'no-store' }
+        );
+        if (!res.ok || cancelled) return;
+        const json = (await res.json()) as {
+          course: CourseRecord;
+          sessions: CourseSessionAdmin[];
+          logs: AttendanceLogItem[];
+        };
+        if (cancelled) return;
+        setAttendanceSessions(json.sessions);
+        setLogs(json.logs);
+      } catch {
+        // ignore transient polling errors
+      }
+    };
+
+    const timer = setInterval(syncNow, 3500);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void syncNow();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    let bc: BroadcastChannel | null = null;
+    try {
+      bc = new BroadcastChannel('ta_attendance_sync');
+      bc.onmessage = () => {
+        void syncNow();
+      };
+    } catch {
+      // ignore if BroadcastChannel unsupported
+    }
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      try {
+        bc?.close();
+      } catch {
+        // ignore
+      }
+    };
+  }, [sessionState?.authenticated, selectedCourseId, liveSync, activeTab]);
 
   const handleSelectCourse = async (courseId: string) => {
     setSelectedCourseId(courseId);
@@ -697,6 +757,13 @@ export default function AdminDashboard() {
             ? 'دۆخی ڕۆژی چالاک نوێکرایەوە'
             : 'Active session day updated'
         );
+        try {
+          const bc = new BroadcastChannel('ta_attendance_sync');
+          bc.postMessage({ type: 'course_updated' });
+          bc.close();
+        } catch {
+          // ignore
+        }
         await handleSelectCourse(selectedCourseId);
       }
     } finally {
@@ -705,11 +772,71 @@ export default function AdminDashboard() {
   };
 
   const handleDeleteRecord = async (id: string) => {
+    const okConfirm = window.confirm(
+      lang === 'ku'
+        ? 'دڵنیایت لە سڕینەوەی ئەم تۆمارە؟'
+        : 'Delete this attendance record?'
+    );
+    if (!okConfirm) return;
     const res = await fetch(`/api/admin/attendance?id=${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
     if (res.ok) {
+      showToast(lang === 'ku' ? 'تۆمارەکە سڕایەوە' : 'Record deleted');
       await handleSelectCourse(selectedCourseId);
+    }
+  };
+
+  const handleDeleteParticipant = async (employeeId: string, fullName: string) => {
+    if (!selectedCourseId) return;
+    const okConfirm = window.confirm(
+      lang === 'ku'
+        ? `دڵنیایت لە سڕینەوەی (${fullName}) و هەموو تۆمارەکانی لەم خولەدا؟`
+        : `Delete ${fullName} and all their check-ins in this course?`
+    );
+    if (!okConfirm) return;
+
+    const res = await fetch(
+      `/api/admin/attendance?employeeId=${encodeURIComponent(employeeId)}&courseId=${encodeURIComponent(selectedCourseId)}`,
+      { method: 'DELETE' }
+    );
+    if (res.ok) {
+      showToast(lang === 'ku' ? 'بەشداربوو سڕایەوە' : 'Participant deleted');
+      await handleSelectCourse(selectedCourseId);
+    }
+  };
+
+  const handleToggleHideDaySelector = async () => {
+    if (!selectedCourseId || !draftCourse) return;
+    const nextVal = !draftCourse.hide_day_selector;
+    const res = await fetch('/api/admin/sessions/activate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        courseId: selectedCourseId,
+        mode: 'hide_day_selector',
+        hideDaySelector: nextVal,
+      }),
+    });
+    if (res.ok) {
+      setDraftCourse((prev) => (prev ? { ...prev, hide_day_selector: nextVal } : prev));
+      showToast(
+        nextVal
+          ? lang === 'ku'
+            ? 'هەڵبژاردنی ڕۆژ لای کارمەند شاردرایەوە'
+            : 'Day selector hidden from employees'
+          : lang === 'ku'
+            ? 'هەڵبژاردنی ڕۆژ لای کارمەند پیشان دەدرێتەوە'
+            : 'Day selector visible to employees'
+      );
+      try {
+        const bc = new BroadcastChannel('ta_attendance_sync');
+        bc.postMessage({ type: 'course_updated' });
+        bc.close();
+      } catch {
+        // ignore
+      }
+      await fetchCoursesAndAttendance(selectedCourseId);
     }
   };
 
@@ -717,6 +844,7 @@ export default function AdminDashboard() {
     e.preventDefault();
     if (!draftCourse) return;
     setSavingSettings(true);
+    setSettingsError('');
     try {
       const res = await fetch(`/api/admin/courses/${draftCourse.id}`, {
         method: 'PATCH',
@@ -733,11 +861,12 @@ export default function AdminDashboard() {
           earlyCheckinMinutes: draftCourse.early_checkin_minutes,
           enforceTimeWindow: draftCourse.enforce_time_window,
           requireDailyPin: draftCourse.require_daily_pin,
+          hideDaySelector: draftCourse.hide_day_selector,
           isActive: draftCourse.is_active,
           isDefault: draftCourse.is_default,
-          sessions: draftSessions.map((s) => ({
+          sessions: draftSessions.map((s, idx) => ({
             id: s.id.startsWith('new-') ? undefined : s.id,
-            dayNumber: s.day_number,
+            dayNumber: idx + 1,
             titleKu: s.title_ku,
             titleEn: s.title_en,
             sessionDate: s.session_date,
@@ -748,10 +877,45 @@ export default function AdminDashboard() {
           })),
         }),
       });
-      if (res.ok) {
-        showToast(dict.savedSuccess);
-        await fetchCoursesAndAttendance(draftCourse.id);
+      if (res.status === 401) {
+        router.replace('/admin/login');
+        return;
       }
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        course?: CourseRecord;
+        sessions?: CourseSessionAdmin[];
+      };
+      if (!res.ok) {
+        const msg =
+          json.error ||
+          (lang === 'ku'
+            ? 'پاشەکەوتکردن سەرکەوتوو نەبوو، تکایە دووبارە هەوڵ بدەوە.'
+            : 'Failed to save changes.');
+        setSettingsError(msg);
+        showToast(msg);
+        return;
+      }
+      if (json.course) setDraftCourse(json.course);
+      if (json.sessions) {
+        setDraftSessions(json.sessions);
+        setAttendanceSessions(json.sessions);
+      }
+      showToast(dict.savedSuccess);
+      try {
+        const bc = new BroadcastChannel('ta_attendance_sync');
+        bc.postMessage({ type: 'course_updated' });
+        bc.close();
+      } catch {
+        // ignore
+      }
+      await fetchCoursesAndAttendance(draftCourse.id);
+    } catch {
+      const msg =
+        lang === 'ku' ? 'هەڵەیەک لە پەیوەندیدا ڕوویدا.' : 'Network error while saving.';
+      setSettingsError(msg);
+      showToast(msg);
     } finally {
       setSavingSettings(false);
     }
@@ -1047,6 +1211,36 @@ export default function AdminDashboard() {
                         : 'Activate the active course day with one click; inactive days remain locked.'}
                     </p>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={handleToggleHideDaySelector}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                      draftCourse?.hide_day_selector
+                        ? 'border-amber-300 bg-amber-50 text-amber-900'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {draftCourse?.hide_day_selector ? (
+                      <>
+                        <EyeOff className="h-3.5 w-3.5 text-amber-700" />
+                        <span>
+                          {lang === 'ku'
+                            ? 'هەڵبژاردنی ڕۆژ لای کارمەند شاردراوەتەوە (پیشاندانەوە)'
+                            : 'Day Selector Hidden (Show)'}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Eye className="h-3.5 w-3.5 text-teal-600" />
+                        <span>
+                          {lang === 'ku'
+                            ? 'شاردنەوەی هەڵبژاردنی ڕۆژ لای کارمەند'
+                            : 'Hide Day Selector from Employees'}
+                        </span>
+                      </>
+                    )}
+                  </button>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1220,6 +1414,24 @@ export default function AdminDashboard() {
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
+                    onClick={() => setLiveSync((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                      liveSync
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : 'border-slate-200 bg-white text-slate-500'
+                    }`}
+                    title={lang === 'ku' ? 'نوێبوونەوەی ڕاستەوخۆ' : 'Live auto-sync'}
+                  >
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        liveSync ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+                      }`}
+                    />
+                    <span>{lang === 'ku' ? 'ڕاستەوخۆ' : 'Live'}</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => handleSelectCourse(selectedCourseId)}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                   >
@@ -1329,13 +1541,16 @@ export default function AdminDashboard() {
                         <th className="px-4 py-3 text-center">
                           {lang === 'ku' ? 'کۆی گشتی' : 'Total'}
                         </th>
+                        <th className="px-4 py-3 text-end">
+                          {lang === 'ku' ? 'سڕینەوە' : 'Actions'}
+                        </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {filteredMatrix.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={5 + attendanceSessions.length}
+                            colSpan={6 + attendanceSessions.length}
                             className="px-4 py-12 text-center text-slate-400"
                           >
                             {lang === 'ku'
@@ -1414,6 +1629,18 @@ export default function AdminDashboard() {
                               >
                                 {emp.attendedCount}/{attendanceSessions.length}
                               </span>
+                            </td>
+                            <td className="px-4 py-3 text-end">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleDeleteParticipant(emp.employeeId, emp.fullName)
+                                }
+                                className="inline-flex items-center justify-center rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                title={lang === 'ku' ? 'سڕینەوەی بەشداربوو' : 'Delete participant'}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
                             </td>
                           </tr>
                         ))
@@ -1753,6 +1980,12 @@ export default function AdminDashboard() {
                 </span>
               </div>
 
+              {settingsError && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700">
+                  {settingsError}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -1934,6 +2167,25 @@ export default function AdminDashboard() {
                       : 'Set as Default Course on Root (/)'}
                   </span>
                 </label>
+
+                <label className="sm:col-span-2 flex items-center gap-2.5 rounded-xl border border-slate-200 p-3 text-xs font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draftCourse.hide_day_selector}
+                    onChange={(e) =>
+                      setDraftCourse({
+                        ...draftCourse,
+                        hide_day_selector: e.target.checked,
+                      })
+                    }
+                    className="h-4 w-4 accent-teal-600"
+                  />
+                  <span>
+                    {lang === 'ku'
+                      ? 'شاردنەوەی هەڵبژاردنی ڕۆژی خول لای کارمەند (تەنها فۆرمەکە دەبینێت)'
+                      : 'Hide course day selector cards from employees'}
+                  </span>
+                </label>
               </div>
             </div>
 
@@ -1962,16 +2214,17 @@ export default function AdminDashboard() {
                   >
                     <div>
                       <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        {dict.dayPrefix} {sess.day_number} (کوردی)
+                        {dict.dayPrefix} {idx + 1} (کوردی)
                       </label>
                       <input
                         type="text"
                         required
                         value={sess.title_ku}
                         onChange={(e) => {
-                          const copy = [...draftSessions];
-                          copy[idx] = { ...sess, title_ku: e.target.value };
-                          setDraftSessions(copy);
+                          const val = e.target.value;
+                          setDraftSessions((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, title_ku: val } : item))
+                          );
                         }}
                         className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
                       />
@@ -1986,9 +2239,12 @@ export default function AdminDashboard() {
                         required
                         value={sess.session_date}
                         onChange={(e) => {
-                          const copy = [...draftSessions];
-                          copy[idx] = { ...sess, session_date: e.target.value };
-                          setDraftSessions(copy);
+                          const val = e.target.value;
+                          setDraftSessions((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, session_date: val } : item
+                            )
+                          );
                         }}
                         className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs tabular-nums"
                       />
@@ -2003,9 +2259,12 @@ export default function AdminDashboard() {
                         required
                         value={formatTimeShort(sess.start_time)}
                         onChange={(e) => {
-                          const copy = [...draftSessions];
-                          copy[idx] = { ...sess, start_time: e.target.value };
-                          setDraftSessions(copy);
+                          const val = e.target.value;
+                          setDraftSessions((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, start_time: val } : item
+                            )
+                          );
                         }}
                         className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs tabular-nums"
                       />
@@ -2020,9 +2279,10 @@ export default function AdminDashboard() {
                         required
                         value={formatTimeShort(sess.end_time)}
                         onChange={(e) => {
-                          const copy = [...draftSessions];
-                          copy[idx] = { ...sess, end_time: e.target.value };
-                          setDraftSessions(copy);
+                          const val = e.target.value;
+                          setDraftSessions((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, end_time: val } : item))
+                          );
                         }}
                         className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs tabular-nums"
                       />
@@ -2038,9 +2298,12 @@ export default function AdminDashboard() {
                           value={sess.daily_pin || ''}
                           placeholder="1234"
                           onChange={(e) => {
-                            const copy = [...draftSessions];
-                            copy[idx] = { ...sess, daily_pin: e.target.value };
-                            setDraftSessions(copy);
+                            const val = e.target.value;
+                            setDraftSessions((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, daily_pin: val } : item
+                              )
+                            );
                           }}
                           className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs tabular-nums"
                         />
@@ -2053,9 +2316,12 @@ export default function AdminDashboard() {
                           type="checkbox"
                           checked={sess.is_open}
                           onChange={(e) => {
-                            const copy = [...draftSessions];
-                            copy[idx] = { ...sess, is_open: e.target.checked };
-                            setDraftSessions(copy);
+                            const checked = e.target.checked;
+                            setDraftSessions((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, is_open: checked } : item
+                              )
+                            );
                           }}
                           className="h-4 w-4 accent-teal-600"
                         />
@@ -2066,7 +2332,11 @@ export default function AdminDashboard() {
                         <button
                           type="button"
                           onClick={() =>
-                            setDraftSessions(draftSessions.filter((_, i) => i !== idx))
+                            setDraftSessions((prev) =>
+                              prev
+                                .filter((_, i) => i !== idx)
+                                .map((item, i) => ({ ...item, day_number: i + 1 }))
+                            )
                           }
                           className="text-rose-600 hover:bg-rose-50 p-1.5 rounded-lg cursor-pointer"
                         >

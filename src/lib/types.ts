@@ -18,6 +18,7 @@ export interface CourseRecord {
   early_checkin_minutes: number;
   enforce_time_window: boolean;
   require_daily_pin: boolean;
+  hide_day_selector: boolean;
   is_active: boolean;
   is_default: boolean;
   created_at: string;

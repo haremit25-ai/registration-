@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { updateCourseAndSessions } from '@/lib/attendance-repo';
 import { getAdminSession } from '@/lib/auth';
 import { getPool } from '@/lib/db';
+import { ensureSchemaReady, isSchemaDriftError } from '@/lib/ensure-schema';
 
 export async function PATCH(
   request: NextRequest,
@@ -26,6 +27,7 @@ export async function PATCH(
       earlyCheckinMinutes?: number;
       enforceTimeWindow?: boolean;
       requireDailyPin?: boolean;
+      hideDaySelector?: boolean;
       isActive?: boolean;
       isDefault?: boolean;
       sessions?: Array<{
@@ -48,38 +50,56 @@ export async function PATCH(
       );
     }
 
-    const updated = await updateCourseAndSessions(id, {
-      titleKu: body.titleKu,
-      titleEn: body.titleEn,
-      descriptionKu: body.descriptionKu,
-      descriptionEn: body.descriptionEn,
-      locationKu: body.locationKu,
-      locationEn: body.locationEn,
-      instructorName: body.instructorName,
-      gracePeriodMinutes: Number(body.gracePeriodMinutes ?? 15),
-      earlyCheckinMinutes: Number(body.earlyCheckinMinutes ?? 60),
-      enforceTimeWindow: Boolean(body.enforceTimeWindow),
-      requireDailyPin: Boolean(body.requireDailyPin),
-      isActive: body.isActive ?? true,
-      isDefault: Boolean(body.isDefault),
-      sessions: body.sessions.map((s, idx) => ({
-        id: s.id,
-        dayNumber: Number(s.dayNumber || idx + 1),
-        titleKu: s.titleKu,
-        titleEn: s.titleEn,
-        sessionDate: s.sessionDate,
-        startTime: s.startTime.length === 5 ? `${s.startTime}:00` : s.startTime,
-        endTime: s.endTime.length === 5 ? `${s.endTime}:00` : s.endTime,
-        dailyPin: s.dailyPin,
-        isOpen: Boolean(s.isOpen),
-      })),
-    });
+    const runPatch = () =>
+      updateCourseAndSessions(id, {
+        titleKu: body.titleKu!,
+        titleEn: body.titleEn,
+        descriptionKu: body.descriptionKu,
+        descriptionEn: body.descriptionEn,
+        locationKu: body.locationKu,
+        locationEn: body.locationEn,
+        instructorName: body.instructorName,
+        gracePeriodMinutes: Number(body.gracePeriodMinutes ?? 15),
+        earlyCheckinMinutes: Number(body.earlyCheckinMinutes ?? 60),
+        enforceTimeWindow: Boolean(body.enforceTimeWindow),
+        requireDailyPin: Boolean(body.requireDailyPin),
+        hideDaySelector: Boolean(body.hideDaySelector),
+        isActive: body.isActive ?? true,
+        isDefault: Boolean(body.isDefault),
+        sessions: body.sessions!.map((s, idx) => ({
+          id: s.id,
+          dayNumber: Number(s.dayNumber || idx + 1),
+          titleKu: s.titleKu,
+          titleEn: s.titleEn,
+          sessionDate: s.sessionDate,
+          startTime: s.startTime.length === 5 ? `${s.startTime}:00` : s.startTime,
+          endTime: s.endTime.length === 5 ? `${s.endTime}:00` : s.endTime,
+          dailyPin: s.dailyPin,
+          isOpen: Boolean(s.isOpen),
+        })),
+      });
+
+    let updated;
+    try {
+      updated = await runPatch();
+    } catch (err) {
+      if (isSchemaDriftError(err)) {
+        await ensureSchemaReady();
+        updated = await runPatch();
+      } else {
+        throw err;
+      }
+    }
 
     if (!updated) {
       return NextResponse.json({ error: 'Course not found' }, { status: 404 });
     }
 
-    return NextResponse.json({ ok: true, course: updated });
+    return NextResponse.json({
+      ok: true,
+      course: updated.course,
+      sessions: updated.sessions,
+    });
   } catch (error) {
     console.error('Failed to update course:', error);
     return NextResponse.json({ error: 'Failed to update course' }, { status: 500 });

@@ -22,13 +22,17 @@ export async function GET(request: NextRequest) {
 
   try {
     const payload = await loadPublicPayload(slug);
-    return NextResponse.json(payload);
+    return NextResponse.json(payload, {
+      headers: { 'Cache-Control': 'no-store' },
+    });
   } catch (error) {
     if (isUndefinedTableError(error)) {
       try {
         await ensureSchemaReady();
         const payload = await loadPublicPayload(slug);
-        return NextResponse.json(payload);
+        return NextResponse.json(payload, {
+          headers: { 'Cache-Control': 'no-store' },
+        });
       } catch (retryError) {
         console.error('Failed to auto-initialize schema and load course:', retryError);
       }

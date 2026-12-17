@@ -45,11 +45,15 @@ CREATE TABLE IF NOT EXISTS public.courses (
   early_checkin_minutes integer NOT NULL DEFAULT 60 CHECK (early_checkin_minutes >= 0 AND early_checkin_minutes <= 360),
   enforce_time_window boolean NOT NULL DEFAULT false,
   require_daily_pin boolean NOT NULL DEFAULT false,
+  hide_day_selector boolean NOT NULL DEFAULT false,
   is_active boolean NOT NULL DEFAULT true,
   is_default boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.courses
+  ADD COLUMN IF NOT EXISTS hide_day_selector boolean NOT NULL DEFAULT false;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_courses_single_default
   ON public.courses (is_default)
@@ -67,9 +71,11 @@ CREATE TABLE IF NOT EXISTS public.course_sessions (
   daily_pin text,
   is_open boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (course_id, day_number),
-  UNIQUE (course_id, session_date)
+  UNIQUE (course_id, day_number)
 );
+
+ALTER TABLE public.course_sessions
+  DROP CONSTRAINT IF EXISTS course_sessions_course_id_session_date_key;
 
 CREATE INDEX IF NOT EXISTS idx_course_sessions_course_date
   ON public.course_sessions (course_id, session_date);
@@ -163,12 +169,13 @@ END $$;
 `;
 
 export function isUndefinedTableError(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code?: string }).code === '42P01'
-  );
+  return isSchemaDriftError(error);
+}
+
+export function isSchemaDriftError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return false;
+  const code = (error as { code?: string }).code;
+  return code === '42P01' || code === '42703';
 }
 
 /**

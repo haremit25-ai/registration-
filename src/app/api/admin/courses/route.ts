@@ -1,20 +1,35 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, connection } from 'next/server';
 import { metric } from '@vercel/functions';
 import {
   createCourseWithSessions,
   listAdminCoursesWithSessions,
 } from '@/lib/attendance-repo';
 import { getAdminSession } from '@/lib/auth';
+import { ensureSchemaReady, isSchemaDriftError } from '@/lib/ensure-schema';
 
 export async function GET() {
+  await connection();
   const session = await getAdminSession();
   if (!session) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   try {
-    const items = await listAdminCoursesWithSessions();
-    return NextResponse.json({ courses: items });
+    let items;
+    try {
+      items = await listAdminCoursesWithSessions();
+    } catch (err) {
+      if (isSchemaDriftError(err)) {
+        await ensureSchemaReady();
+        items = await listAdminCoursesWithSessions();
+      } else {
+        throw err;
+      }
+    }
+    return NextResponse.json(
+      { courses: items },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
   } catch (error) {
     console.error('Failed to list admin courses:', error);
     return NextResponse.json({ error: 'Failed to load courses' }, { status: 500 });
@@ -42,6 +57,7 @@ export async function POST(request: NextRequest) {
       earlyCheckinMinutes?: number;
       enforceTimeWindow?: boolean;
       requireDailyPin?: boolean;
+      hideDaySelector?: boolean;
       isDefault?: boolean;
       sessions?: Array<{
         dayNumber: number;
@@ -75,6 +91,7 @@ export async function POST(request: NextRequest) {
       earlyCheckinMinutes: Number(body.earlyCheckinMinutes ?? 60),
       enforceTimeWindow: Boolean(body.enforceTimeWindow),
       requireDailyPin: Boolean(body.requireDailyPin),
+      hideDaySelector: Boolean(body.hideDaySelector),
       isDefault: Boolean(body.isDefault),
       sessions: body.sessions.map((s, idx) => ({
         dayNumber: Number(s.dayNumber || idx + 1),

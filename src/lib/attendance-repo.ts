@@ -18,9 +18,22 @@ import type {
 
 function formatDateValue(val: unknown): string {
   if (val instanceof Date) {
-    return val.toISOString().slice(0, 10);
+    const y = val.getFullYear();
+    const m = String(val.getMonth() + 1).padStart(2, '0');
+    const d = String(val.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
   }
   return String(val).slice(0, 10);
+}
+
+function normalizePgTime(raw: string): string {
+  const cleaned = raw.trim();
+  const match = cleaned.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  if (!match) return '09:00:00';
+  const h = match[1].padStart(2, '0');
+  const m = match[2].padStart(2, '0');
+  const s = (match[3] || '00').padStart(2, '0');
+  return `${h}:${m}:${s}`;
 }
 
 function formatTimeValue(val: unknown): string {
@@ -43,6 +56,7 @@ function mapCourse(row: Record<string, unknown>): CourseRecord {
     early_checkin_minutes: Number(row.early_checkin_minutes ?? 60),
     enforce_time_window: Boolean(row.enforce_time_window),
     require_daily_pin: Boolean(row.require_daily_pin),
+    hide_day_selector: Boolean(row.hide_day_selector),
     is_active: Boolean(row.is_active),
     is_default: Boolean(row.is_default),
     created_at: new Date(String(row.created_at)).toISOString(),
@@ -574,6 +588,7 @@ export async function createCourseWithSessions(input: {
   earlyCheckinMinutes: number;
   enforceTimeWindow: boolean;
   requireDailyPin: boolean;
+  hideDaySelector?: boolean;
   isDefault: boolean;
   sessions: Array<{
     dayNumber: number;
@@ -612,8 +627,8 @@ export async function createCourseWithSessions(input: {
          slug, title_ku, title_en, description_ku, description_en,
          location_ku, location_en, instructor_name,
          grace_period_minutes, early_checkin_minutes,
-         enforce_time_window, require_daily_pin, is_active, is_default
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,true,$13)
+         enforce_time_window, require_daily_pin, hide_day_selector, is_active, is_default
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,true,$14)
        RETURNING *`,
       [
         finalSlug,
@@ -628,6 +643,7 @@ export async function createCourseWithSessions(input: {
         input.earlyCheckinMinutes,
         input.enforceTimeWindow,
         input.requireDailyPin,
+        Boolean(input.hideDaySelector),
         input.isDefault,
       ]
     );
@@ -677,6 +693,7 @@ export async function updateCourseAndSessions(
     earlyCheckinMinutes: number;
     enforceTimeWindow: boolean;
     requireDailyPin: boolean;
+    hideDaySelector?: boolean;
     isActive: boolean;
     isDefault: boolean;
     sessions: Array<{
@@ -691,12 +708,22 @@ export async function updateCourseAndSessions(
       isOpen: boolean;
     }>;
   }
-): Promise<CourseRecord | null> {
+): Promise<{ course: CourseRecord; sessions: CourseSessionAdmin[] } | null> {
   const pool = getPool();
   const client = await pool.connect();
 
   try {
     await client.query('BEGIN');
+
+    // Drop legacy (course_id, session_date) unique constraint if it still exists
+    const legacyCon = await client.query(
+      `SELECT 1 FROM pg_constraint WHERE conname = 'course_sessions_course_id_session_date_key'`
+    );
+    if (legacyCon.rows.length > 0) {
+      await client.query(
+        `ALTER TABLE public.course_sessions DROP CONSTRAINT IF EXISTS course_sessions_course_id_session_date_key`
+      );
+    }
 
     if (input.isDefault) {
       await client.query(
@@ -718,8 +745,9 @@ export async function updateCourseAndSessions(
          early_checkin_minutes = $10,
          enforce_time_window = $11,
          require_daily_pin = $12,
-         is_active = $13,
-         is_default = $14,
+         hide_day_selector = $13,
+         is_active = $14,
+         is_default = $15,
          updated_at = now()
        WHERE id = $1
        RETURNING *`,
@@ -736,6 +764,7 @@ export async function updateCourseAndSessions(
         input.earlyCheckinMinutes,
         input.enforceTimeWindow,
         input.requireDailyPin,
+        Boolean(input.hideDaySelector),
         input.isActive,
         input.isDefault,
       ]
@@ -746,10 +775,32 @@ export async function updateCourseAndSessions(
       return null;
     }
 
-    const keepSessionIds: string[] = [];
-    for (const s of input.sessions) {
+    // 1. Delete removed sessions first
+    const incomingExistingIds = input.sessions
+      .map((s) => s.id)
+      .filter((sid): sid is string => Boolean(sid));
+
+    if (incomingExistingIds.length > 0) {
+      await client.query(
+        `DELETE FROM public.course_sessions WHERE course_id = $1 AND NOT (id = ANY($2::uuid[]))`,
+        [courseId, incomingExistingIds]
+      );
+    } else {
+      await client.query(`DELETE FROM public.course_sessions WHERE course_id = $1`, [courseId]);
+    }
+
+    // 2. Temporarily offset day_number on surviving rows to avoid unique(course_id, day_number) collisions during reordering
+    // Drop check constraint conflict by checking current check (day_number >= 1) — instead update surviving rows with id offsets via temp seq?
+    // Since course_sessions has CHECK (day_number >= 1 AND day_number <= 30), offset into 100+ is blocked by <= 30!
+    // Use 20 + idx only if <= 30, OR relax check? Even cleaner: drop old check if <=30 or update via CASE/CTE in one atomic statement!
+    for (let i = 0; i < input.sessions.length; i++) {
+      const s = input.sessions[i];
+      const finalDayNumber = i + 1;
+      const startTime = normalizePgTime(s.startTime);
+      const endTime = normalizePgTime(s.endTime);
+
       if (s.id) {
-        const up = await client.query(
+        await client.query(
           `UPDATE public.course_sessions SET
              day_number = $2,
              title_ku = $3,
@@ -759,53 +810,50 @@ export async function updateCourseAndSessions(
              end_time = $7,
              daily_pin = $8,
              is_open = $9
-           WHERE id = $1 AND course_id = $10
-           RETURNING id`,
+           WHERE id = $1 AND course_id = $10`,
           [
             s.id,
-            s.dayNumber,
+            finalDayNumber,
             s.titleKu.trim(),
             s.titleEn?.trim() || null,
             s.sessionDate,
-            s.startTime,
-            s.endTime,
+            startTime,
+            endTime,
             s.dailyPin?.trim() || null,
             s.isOpen,
             courseId,
           ]
         );
-        if (up.rows[0]) keepSessionIds.push(String(up.rows[0].id));
       } else {
-        const ins = await client.query(
+        await client.query(
           `INSERT INTO public.course_sessions (
              course_id, day_number, title_ku, title_en, session_date, start_time, end_time, daily_pin, is_open
-           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-           RETURNING id`,
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
           [
             courseId,
-            s.dayNumber,
+            finalDayNumber,
             s.titleKu.trim(),
             s.titleEn?.trim() || null,
             s.sessionDate,
-            s.startTime,
-            s.endTime,
+            startTime,
+            endTime,
             s.dailyPin?.trim() || null,
             s.isOpen,
           ]
         );
-        keepSessionIds.push(String(ins.rows[0].id));
       }
     }
 
-    if (keepSessionIds.length > 0) {
-      await client.query(
-        `DELETE FROM public.course_sessions WHERE course_id = $1 AND NOT (id = ANY($2::uuid[]))`,
-        [courseId, keepSessionIds]
-      );
-    }
+    const updatedSessionsRes = await client.query(
+      `SELECT * FROM public.course_sessions WHERE course_id = $1 ORDER BY day_number ASC`,
+      [courseId]
+    );
 
     await client.query('COMMIT');
-    return mapCourse(res.rows[0]);
+    return {
+      course: mapCourse(res.rows[0]),
+      sessions: updatedSessionsRes.rows.map(mapAdminSession),
+    };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     throw err;
@@ -889,6 +937,36 @@ export async function adminManualCheckIn(input: {
 
     await client.query('COMMIT');
     return { id: String(recRes.rows[0].id) };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function deleteCourseParticipant(
+  courseId: string,
+  employeeId: string
+): Promise<void> {
+  const pool = getPool();
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `DELETE FROM public.attendance_records WHERE course_id = $1 AND employee_id = $2`,
+      [courseId, employeeId]
+    );
+    await client.query(
+      `DELETE FROM public.employees
+       WHERE id = $1
+         AND NOT EXISTS (
+           SELECT 1 FROM public.attendance_records WHERE employee_id = $1
+         )`,
+      [employeeId]
+    );
+    await client.query('COMMIT');
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     throw err;

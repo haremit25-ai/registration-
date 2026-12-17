@@ -174,8 +174,58 @@ export default function CheckInExperience({
       }
     }
     load();
+
+    // Auto-sync course active day & schedule in background without requiring manual page refresh
+    const syncSchedule = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      try {
+        const qs = initialSlug ? `?slug=${encodeURIComponent(initialSlug)}` : '';
+        const res = await fetch(`/api/courses/public${qs}`, { cache: 'no-store' });
+        if (!res.ok || !active) return;
+        const json = (await res.json()) as PublicDataPayload;
+        if (!active) return;
+        setData(json);
+        if (json.sessions && json.sessions.length > 0) {
+          const openSessions = json.sessions.filter((s) => s.is_open);
+          const openToday = openSessions.find((s) => s.session_date === json.zonedNow.date);
+          const firstOpen = openSessions[0];
+          const chosen = openToday || firstOpen;
+          if (chosen) {
+            setSelectedSessionId((prev) =>
+              openSessions.some((s) => s.id === prev) ? prev : chosen.id
+            );
+          }
+        }
+      } catch {
+        // ignore transient errors
+      }
+    };
+
+    const timer = setInterval(syncSchedule, 10000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void syncSchedule();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    let bc: BroadcastChannel | null = null;
+    try {
+      bc = new BroadcastChannel('ta_attendance_sync');
+      bc.onmessage = () => {
+        void syncSchedule();
+      };
+    } catch {
+      // ignore
+    }
+
     return () => {
       active = false;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      try {
+        bc?.close();
+      } catch {
+        // ignore
+      }
     };
   }, [initialSlug, initialDayParam]);
 
@@ -353,6 +403,14 @@ export default function CheckInExperience({
       } catch {
         // ignore
       }
+
+      try {
+        const bc = new BroadcastChannel('ta_attendance_sync');
+        bc.postMessage({ type: 'checkin' });
+        bc.close();
+      } catch {
+        // ignore
+      }
     } catch {
       setErrorMsg(dict.errValidation);
     } finally {
@@ -496,12 +554,23 @@ export default function CheckInExperience({
                       {dict.graceLabel}: {course.grace_period_minutes} {dict.minutes}
                     </span>
                   </div>
+                  {course.hide_day_selector && selectedSession?.is_open && (
+                    <div className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-400/20 px-3 py-1.5 text-emerald-100 ring-1 ring-emerald-400/30 tabular-nums">
+                      <Calendar className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
+                      <span>
+                        {lang === 'ku' ? selectedSession.title_ku : selectedSession.title_en || selectedSession.title_ku}
+                        {' • '}
+                        {formatTimeShort(selectedSession.start_time)} - {formatTimeShort(selectedSession.end_time)}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             </section>
 
-            {/* Day Selector Cards */}
-            <section className="space-y-3">
+            {/* Day Selector Cards (hidden when admin activates hide_day_selector) */}
+            {!course.hide_day_selector && (
+              <section className="space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
                   <Calendar className="h-4 w-4 text-teal-600" />
@@ -597,6 +666,7 @@ export default function CheckInExperience({
                 })}
               </div>
             </section>
+            )}
 
             {/* Digital Pass Result OR Check-in Form */}
             {passResult ? (
