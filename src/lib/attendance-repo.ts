@@ -975,3 +975,24 @@ export async function deleteCourseParticipant(
   }
 }
 
+export interface DepartmentItem {
+  id: string;
+  name: string;
+}
+
+export async function listPublicDepartments(): Promise<string[]> {
+  const pool = getPool();
+  const res = await pool.query<{ name: string }>(
+    `SELECT name FROM public.departments ORDER BY created_at ASC, name ASC`
+  );
+  return res.rows.map((r) => r.name);
+}
+
+export async function listAdminDepartments(): Promise<DepartmentItem[]> {
+  const pool = getPool();
+  const res = await pool.query<DepartmentItem>(
+    `SELECT id, name FROM public.departments ORDER BY created_at ASC, name ASC`
+  );
+  return res.rows;
+}
+

@@ -120,6 +120,13 @@ CREATE INDEX IF NOT EXISTS idx_attendance_course ON public.attendance_records (c
 CREATE INDEX IF NOT EXISTS idx_attendance_session ON public.attendance_records (session_id, checked_in_at DESC);
 CREATE INDEX IF NOT EXISTS idx_attendance_employee ON public.attendance_records (employee_id);
 
+-- 6b. Departments list
+CREATE TABLE IF NOT EXISTS public.departments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL UNIQUE,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
 -- 7. Enable Row Level Security
 ALTER TABLE public.admin_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.admin_users ENABLE ROW LEVEL SECURITY;
@@ -127,6 +134,20 @@ ALTER TABLE public.courses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.course_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.employees ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.attendance_records ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.departments ENABLE ROW LEVEL SECURITY;
+
+INSERT INTO public.departments (name)
+SELECT v.name
+FROM (
+  VALUES
+    ('کارگێڕی و سەرچاوە مرۆییەکان (HR)'),
+    ('تەکنەلۆژیای زانیاری (IT)'),
+    ('ژمێریاری و دارایی'),
+    ('پەیوەندییەکان و ڕاگەیاندن'),
+    ('کاروباری یاسایی'),
+    ('خزمەتگوزاری و لۆجستیک')
+) AS v(name)
+WHERE NOT EXISTS (SELECT 1 FROM public.departments);
 
 -- 8. Seed initial 3-day course if none exists yet (Day 1 active, Days 2-3 closed)
 DO $$

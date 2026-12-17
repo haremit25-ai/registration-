@@ -2,17 +2,20 @@ import { NextRequest, NextResponse, connection } from 'next/server';
 import {
   getPublicCourseWithSessions,
   getPublicOrganizationInfo,
+  listPublicDepartments,
 } from '@/lib/attendance-repo';
-import { ensureSchemaReady, isUndefinedTableError } from '@/lib/ensure-schema';
+import { ensureSchemaReady, isSchemaDriftError } from '@/lib/ensure-schema';
 
 async function loadPublicPayload(slug?: string) {
-  const [courseData, orgInfo] = await Promise.all([
+  const [courseData, orgInfo, departments] = await Promise.all([
     getPublicCourseWithSessions(slug),
     getPublicOrganizationInfo(),
+    listPublicDepartments(),
   ]);
   return {
     ...courseData,
     organization: orgInfo,
+    departments,
   };
 }
 
@@ -26,7 +29,7 @@ export async function GET(request: NextRequest) {
       headers: { 'Cache-Control': 'no-store' },
     });
   } catch (error) {
-    if (isUndefinedTableError(error)) {
+    if (isSchemaDriftError(error)) {
       try {
         await ensureSchemaReady();
         const payload = await loadPublicPayload(slug);
