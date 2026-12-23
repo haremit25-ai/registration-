@@ -41,7 +41,7 @@ import type {
   WhatsappDispatchLogItem,
 } from '@/lib/types';
 
-type PayloadType = 'certificate' | 'file' | 'text';
+type PayloadType = 'certificate' | 'file' | 'link' | 'text';
 type DispatchChannelMode = 'whatsapp_web' | 'cloud_api';
 type EligibilityFilter = 'all' | 'completed';
 type StatusFilter = 'all' | 'unsent' | 'sent';
@@ -73,6 +73,11 @@ function defaultMessageFor(payloadType: PayloadType, lang: Lang): string {
       ? 'Dear {{name}},\nPlease find the shared file for "{{course}}":\n{{file_link}}'
       : 'سڵاو بەڕێز {{name}}،\nفەرموو ئەم فایلەی تایبەت بە خولی «{{course}}»:\n{{file_link}}';
   }
+  if (payloadType === 'link') {
+    return lang === 'en'
+      ? 'Dear {{name}},\nHere is your link for "{{course}}":\n{{custom_link}}'
+      : 'سڵاو بەڕێز {{name}}،\nفەرموو ئەم لینکەی تایبەت بە خولی «{{course}}»:\n{{custom_link}}';
+  }
   return lang === 'en'
     ? 'Dear {{name}},\nImportant update regarding "{{course}}":\n'
     : 'سڵاو بەڕێز {{name}}،\nئاگادارییەکی تایبەت بە خولی «{{course}}»:\n';
@@ -93,6 +98,7 @@ function renderMessageTemplate(
     days: string;
     certLink: string;
     fileLink: string;
+    customLink: string;
   }
 ): string {
   return template
@@ -101,7 +107,8 @@ function renderMessageTemplate(
     .replace(/\{\{\s*department\s*\}\}/gi, vars.department)
     .replace(/\{\{\s*days\s*\}\}/gi, vars.days)
     .replace(/\{\{\s*cert_link\s*\}\}/gi, vars.certLink)
-    .replace(/\{\{\s*file_link\s*\}\}/gi, vars.fileLink);
+    .replace(/\{\{\s*file_link\s*\}\}/gi, vars.fileLink)
+    .replace(/\{\{\s*custom_link\s*\}\}/gi, vars.customLink);
 }
 
 export default function AdminWhatsappPanel({
@@ -139,6 +146,8 @@ export default function AdminWhatsappPanel({
   const [fileSourceMode, setFileSourceMode] = useState<FileSourceMode>('upload');
   const [selectedFileId, setSelectedFileId] = useState('');
   const [externalFileUrl, setExternalFileUrl] = useState('');
+  const [customGlobalLink, setCustomGlobalLink] = useState('');
+  const [personalLinks, setPersonalLinks] = useState<Record<string, string>>({});
   const [uploadingFile, setUploadingFile] = useState(false);
   const [deletingFileId, setDeletingFileId] = useState('');
 
@@ -177,6 +186,7 @@ export default function AdminWhatsappPanel({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [copiedId, setCopiedId] = useState('');
+  const [copiedLinkId, setCopiedLinkId] = useState('');
 
   const totalSessions = Math.max(sessions.length, 1);
   const courseTitle = useMemo(
@@ -363,6 +373,15 @@ export default function AdminWhatsappPanel({
     [selectedFileId, sharedFiles]
   );
 
+  const resolveLinkForRow = (employeeId: string): string => {
+    if (payloadType === 'certificate') return buildCertLink(employeeId);
+    if (payloadType === 'file') return activeFileLink;
+    if (payloadType === 'link') {
+      return (personalLinks[employeeId] || customGlobalLink).trim();
+    }
+    return '';
+  };
+
   const buildMessageForRow = (row: MatrixEmployeeRow): string => {
     const deptDisplay = resolveDepartmentDisplay(row.department, lang, departmentItems);
     return renderMessageTemplate(messageTemplate, {
@@ -372,6 +391,7 @@ export default function AdminWhatsappPanel({
       days: String(totalSessions),
       certLink: buildCertLink(row.employeeId),
       fileLink: activeFileLink,
+      customLink: (personalLinks[row.employeeId] || customGlobalLink).trim(),
     });
   };
 
@@ -526,6 +546,18 @@ export default function AdminWhatsappPanel({
       );
       return;
     }
+    if (
+      payloadType === 'link' &&
+      !resolveLinkForRow(row.employeeId) &&
+      !/https?:\/\//i.test(messageTemplate)
+    ) {
+      showToast(
+        isKu
+          ? `تکایە لینکێکی گشتی بنووسە یان لینکی تایبەت بۆ ${row.fullName} دابنێ.`
+          : `Please enter a shared link or a custom link for ${row.fullName}.`
+      );
+      return;
+    }
 
     const text = buildMessageForRow(row);
     const waUrl = `https://wa.me/${waPhone}?text=${encodeURIComponent(text)}`;
@@ -564,12 +596,27 @@ export default function AdminWhatsappPanel({
     }
   };
 
+  const handleCopyLink = async (row: MatrixEmployeeRow) => {
+    const link = resolveLinkForRow(row.employeeId);
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopiedLinkId(row.employeeId);
+      setTimeout(
+        () => setCopiedLinkId((curr) => (curr === row.employeeId ? '' : curr)),
+        2000
+      );
+      showToast(
+        isKu ? `لینکەکەی ${row.fullName} کۆپی کرا.` : `Copied link for ${row.fullName}.`
+      );
+    } catch {
+      showToast(isKu ? 'کۆپیکردن سەرکەوتوو نەبوو' : 'Clipboard copy failed');
+    }
+  };
+
   const handleNativeShare = async (row: MatrixEmployeeRow) => {
     const text = buildMessageForRow(row);
-    const url =
-      payloadType === 'certificate'
-        ? buildCertLink(row.employeeId)
-        : activeFileLink || undefined;
+    const url = resolveLinkForRow(row.employeeId) || undefined;
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share({
@@ -656,6 +703,19 @@ export default function AdminWhatsappPanel({
       );
       return;
     }
+    if (
+      payloadType === 'link' &&
+      !customGlobalLink.trim() &&
+      !/https?:\/\//i.test(messageTemplate) &&
+      !selectedValidRows.every((r) => Boolean(personalLinks[r.employeeId]?.trim()))
+    ) {
+      showToast(
+        isKu
+          ? 'تکایە لینکی گشتی بنووسە یان بۆ هەر بەشداربوویەکی دیاریکراو لینکی تایبەتی دابنێ.'
+          : 'Please enter a shared link or assign a personal link for every selected participant.'
+      );
+      return;
+    }
     if (cloudSendMode === 'template' && !templateNameInput.trim()) {
       showToast(
         isKu
@@ -686,6 +746,8 @@ export default function AdminWhatsappPanel({
             payloadType === 'file' && fileSourceMode === 'external'
               ? externalFileUrl.trim()
               : undefined,
+          customGlobalLink: customGlobalLink.trim() || undefined,
+          personalLinks: payloadType === 'link' ? personalLinks : undefined,
           sendMode: cloudSendMode,
           templateName: templateNameInput.trim(),
           templateLang: templateLangInput.trim() || 'en_US',
@@ -908,6 +970,12 @@ export default function AdminWhatsappPanel({
                     icon: Paperclip,
                   },
                   {
+                    id: 'link',
+                    labelKu: 'ناردنی لینک',
+                    labelEn: 'Send Link',
+                    icon: Link2,
+                  },
+                  {
                     id: 'text',
                     labelKu: 'تەنها پەیام',
                     labelEn: 'Text Only',
@@ -1103,6 +1171,79 @@ export default function AdminWhatsappPanel({
             </div>
           )}
 
+          {payloadType === 'link' && (
+            <div className="space-y-3 rounded-xl border border-sky-200 bg-sky-50/60 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-900">
+                  {isKu
+                    ? 'لینکی دڵخوازی خۆت بنێرە (گشتی بۆ هەمووان یان جیاواز بۆ هەر کەسێک):'
+                    : 'Send Any Custom Link (Shared or Per Participant):'}
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCustomGlobalLink(
+                        cleanBaseUrl
+                          ? `${cleanBaseUrl}/c/${encodeURIComponent(course.slug)}`
+                          : `/c/${encodeURIComponent(course.slug)}`
+                      )
+                    }
+                    className="rounded-lg border border-sky-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-sky-800 hover:bg-sky-100"
+                  >
+                    {isKu ? 'لینکی فۆڕمی ئامادەبوونی خول' : 'Course Check-In URL'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextMap: Record<string, string> = {};
+                      for (const row of matrixRows) {
+                        const url = buildCertLink(row.employeeId);
+                        if (url) nextMap[row.employeeId] = url;
+                      }
+                      setPersonalLinks(nextMap);
+                      showToast(
+                        isKu
+                          ? 'لینکی بڕوانامەی هەر بەشداربوویەک پڕکرایەوە؛ دەتوانیت هەر کامێکیان دەستکاری بکەیت.'
+                          : 'Filled each participant’s certificate URL; edit individually below.'
+                      );
+                    }}
+                    className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50"
+                  >
+                    {isKu ? 'پڕکردنەوەی لینکی بڕوانامەی هەر کەسە' : 'Fill Individual Cert Links'}
+                  </button>
+                  {Object.keys(personalLinks).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setPersonalLinks({})}
+                      className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+                    >
+                      {isKu ? 'پاککردنەوەی تایبەتەکان' : 'Clear Per-Row'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="relative">
+                <Link2 className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-sky-600" />
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={customGlobalLink}
+                  onChange={(e) => setCustomGlobalLink(e.target.value)}
+                  placeholder="https://forms.gle/... or https://..."
+                  className="w-full rounded-xl border border-sky-200 bg-white py-2 pl-9 pr-3 text-xs font-mono text-slate-800 focus:border-sky-500 focus:outline-none"
+                />
+              </div>
+
+              <p className="text-[11px] text-slate-600">
+                {isKu
+                  ? 'ئەم لینکە بۆ هەموو کەسەکان دەچێتە شوێنی {{custom_link}}. ئەگەر لە خشتەکەی خوارەوە بۆ هەر بەشداربوویەک لینکێکی جیاواز بنووسیت، ئەوا لینکە تایبەتەکەی خۆی بۆ دەنێردرێت.'
+                  : 'Used for {{custom_link}} by default. If you type a different URL in a participant’s row below, that personal link overrides this one.'}
+              </p>
+            </div>
+          )}
+
           {/* Message Editor */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1138,6 +1279,7 @@ export default function AdminWhatsappPanel({
                 { token: '{{days}}', labelKu: 'ژمارەی ڕۆژ', labelEn: 'Days' },
                 { token: '{{cert_link}}', labelKu: 'لینکی بڕوانامە', labelEn: 'Cert Link' },
                 { token: '{{file_link}}', labelKu: 'لینکی فایل', labelEn: 'File Link' },
+                { token: '{{custom_link}}', labelKu: 'لینکی دەرەکی / تایبەت', labelEn: 'Custom Link' },
               ].map((v) => (
                 <button
                   key={v.token}
@@ -1661,6 +1803,11 @@ export default function AdminWhatsappPanel({
                 <th className="px-3 py-2.5 text-center font-semibold">
                   {isKu ? 'ئامادەبوون' : 'Attendance'}
                 </th>
+                {payloadType === 'link' && (
+                  <th className="px-3 py-2.5 text-start font-semibold min-w-[210px]">
+                    {isKu ? 'لینکی تایبەت بەم کەسە' : 'Personal Link'}
+                  </th>
+                )}
                 <th className="px-3 py-2.5 text-start font-semibold">
                   {isKu ? 'بارودۆخی ناردن' : 'Dispatch Status'}
                 </th>
@@ -1672,7 +1819,10 @@ export default function AdminWhatsappPanel({
             <tbody className="divide-y divide-slate-100 bg-white">
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                  <td
+                    colSpan={payloadType === 'link' ? 7 : 6}
+                    className="px-4 py-8 text-center text-slate-500"
+                  >
                     {isKu
                       ? 'هیچ بەشداربوویەک بەم فلتەرە نەدۆزرایەوە.'
                       : 'No participants match the current filters.'}
@@ -1736,6 +1886,24 @@ export default function AdminWhatsappPanel({
                           {row.attendedCount}/{totalSessions}
                         </span>
                       </td>
+                      {payloadType === 'link' && (
+                        <td className="px-3 py-2.5">
+                          <input
+                            type="url"
+                            dir="ltr"
+                            value={personalLinks[row.employeeId] || ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setPersonalLinks((prev) => ({
+                                ...prev,
+                                [row.employeeId]: val,
+                              }));
+                            }}
+                            placeholder={customGlobalLink || 'https://...'}
+                            className="w-full min-w-[190px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-mono text-slate-800 focus:border-sky-500 focus:bg-white focus:outline-none"
+                          />
+                        </td>
+                      )}
                       <td className="px-3 py-2.5">
                         {!latest ? (
                           <span className="text-[11px] text-slate-400">
@@ -1781,10 +1949,24 @@ export default function AdminWhatsappPanel({
                               <Award className="h-3.5 w-3.5" />
                             </a>
                           )}
+                          {resolveLinkForRow(row.employeeId) && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopyLink(row)}
+                              title={isKu ? 'کۆپیکردنی تەنها لینک' : 'Copy Link Only'}
+                              className="rounded-lg border border-slate-200 p-1.5 text-sky-700 hover:bg-sky-50"
+                            >
+                              {copiedLinkId === row.employeeId ? (
+                                <Check className="h-3.5 w-3.5 text-emerald-600" />
+                              ) : (
+                                <Link2 className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleCopyMessage(row)}
-                            title={isKu ? 'کۆپیکردنی پەیام' : 'Copy Message'}
+                            title={isKu ? 'کۆپیکردنی تەواوی پەیام' : 'Copy Full Message'}
                             className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                           >
                             {copiedId === row.employeeId ? (

@@ -127,6 +127,7 @@ function renderPersonalizedMessage(
     days: string;
     certLink: string;
     fileLink: string;
+    customLink: string;
   }
 ): string {
   return template
@@ -135,7 +136,8 @@ function renderPersonalizedMessage(
     .replace(/\{\{\s*department\s*\}\}/gi, vars.department)
     .replace(/\{\{\s*days\s*\}\}/gi, vars.days)
     .replace(/\{\{\s*cert_link\s*\}\}/gi, vars.certLink)
-    .replace(/\{\{\s*file_link\s*\}\}/gi, vars.fileLink);
+    .replace(/\{\{\s*file_link\s*\}\}/gi, vars.fileLink)
+    .replace(/\{\{\s*custom_link\s*\}\}/gi, vars.customLink);
 }
 
 function extractMetaErrorMessage(payload: unknown, fallbackStatus: number): string {
@@ -309,13 +311,15 @@ export async function POST(request: NextRequest) {
       courseId?: string;
       employeeId?: string;
       phone?: string;
-      payloadType?: 'certificate' | 'file' | 'text';
+      payloadType?: 'certificate' | 'file' | 'link' | 'text';
       status?: 'opened' | 'sent';
       lang?: Lang;
       publicBaseUrl?: string;
       messageTemplate?: string;
       sharedFileId?: string;
       externalFileUrl?: string;
+      customGlobalLink?: string;
+      personalLinks?: Record<string, string>;
       sendMode?: 'text_or_media' | 'template';
       templateName?: string;
       templateLang?: string;
@@ -329,13 +333,19 @@ export async function POST(request: NextRequest) {
 
     if (
       !courseId ||
-      (payloadType !== 'certificate' && payloadType !== 'file' && payloadType !== 'text')
+      (payloadType !== 'certificate' &&
+        payloadType !== 'file' &&
+        payloadType !== 'link' &&
+        payloadType !== 'text')
     ) {
       return NextResponse.json(
         { error: 'courseId and valid payloadType are required' },
         { status: 400 }
       );
     }
+
+    const dbPayloadType: 'certificate' | 'file' | 'text' =
+      payloadType === 'link' ? 'text' : payloadType;
 
     if (action === 'log_web') {
       const employeeId = body.employeeId?.trim() || '';
@@ -352,7 +362,7 @@ export async function POST(request: NextRequest) {
              (course_id, employee_id, phone, channel, payload_type, status)
            VALUES ($1, $2, $3, 'whatsapp_web', $4, $5)
            RETURNING id, course_id, employee_id, phone, channel, payload_type, status, external_message_id, error_message, sent_at`,
-          [courseId, employeeId, phone || '-', payloadType, status]
+          [courseId, employeeId, phone || '-', dbPayloadType, status]
         );
         const row = res.rows[0];
         return {
@@ -565,6 +575,11 @@ export async function POST(request: NextRequest) {
           ? `${cleanBaseUrl}/api/files/${encodeURIComponent(sharedFile.id)}`
           : `/api/files/${encodeURIComponent(sharedFile.id)}`
         : externalFileUrl;
+      const customLink = (
+        body.personalLinks?.[recipient.employee_id] ||
+        body.customGlobalLink ||
+        ''
+      ).trim();
 
       const renderedText = renderPersonalizedMessage(messageTemplate, {
         name: recipient.full_name,
@@ -573,6 +588,7 @@ export async function POST(request: NextRequest) {
         days: String(totalDays),
         certLink,
         fileLink,
+        customLink,
       });
 
       if (!waPhone) {
@@ -582,7 +598,7 @@ export async function POST(request: NextRequest) {
           `INSERT INTO public.whatsapp_logs
              (course_id, employee_id, phone, channel, payload_type, status, error_message)
            VALUES ($1, $2, $3, 'cloud_api', $4, 'failed', $5)`,
-          [courseId, recipient.employee_id, recipient.phone, payloadType, errText]
+          [courseId, recipient.employee_id, recipient.phone, dbPayloadType, errText]
         );
         results.push({
           employeeId: recipient.employee_id,
@@ -598,7 +614,11 @@ export async function POST(request: NextRequest) {
       let metaBody: Record<string, unknown>;
       if (sendMode === 'template') {
         const primaryLink =
-          payloadType === 'certificate' ? certLink : fileLink || cleanBaseUrl || '-';
+          payloadType === 'certificate'
+            ? certLink
+            : payloadType === 'file'
+              ? fileLink || cleanBaseUrl || '-'
+              : customLink || cleanBaseUrl || '-';
         const candidateParams = [
           recipient.full_name,
           courseTitle,
@@ -708,7 +728,7 @@ export async function POST(request: NextRequest) {
           `INSERT INTO public.whatsapp_logs
              (course_id, employee_id, phone, channel, payload_type, status, external_message_id)
            VALUES ($1, $2, $3, 'cloud_api', $4, 'sent', $5)`,
-          [courseId, recipient.employee_id, waPhone, payloadType, externalMessageId]
+          [courseId, recipient.employee_id, waPhone, dbPayloadType, externalMessageId]
         );
         results.push({
           employeeId: recipient.employee_id,
@@ -726,7 +746,7 @@ export async function POST(request: NextRequest) {
           `INSERT INTO public.whatsapp_logs
              (course_id, employee_id, phone, channel, payload_type, status, error_message)
            VALUES ($1, $2, $3, 'cloud_api', $4, 'failed', $5)`,
-          [courseId, recipient.employee_id, waPhone, payloadType, errMessage.slice(0, 500)]
+          [courseId, recipient.employee_id, waPhone, dbPayloadType, errMessage.slice(0, 500)]
         );
         results.push({
           employeeId: recipient.employee_id,
