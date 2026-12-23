@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse, connection } from 'next/server';
-import { verifyCertificateToken } from '@/lib/auth';
+import { verifyCertificateTokenAsync } from '@/lib/auth';
 import {
   getPublicOrganizationInfo,
   listPublicDepartmentItems,
@@ -114,7 +114,7 @@ async function fetchCertificatePayload(courseId: string, employeeId: string) {
 export async function GET(request: NextRequest) {
   await connection();
   const token = request.nextUrl.searchParams.get('token')?.trim();
-  const verified = verifyCertificateToken(token);
+  const verified = await verifyCertificateTokenAsync(token);
   if (!verified) {
     return NextResponse.json(
       { error: 'Invalid or expired certificate link.' },

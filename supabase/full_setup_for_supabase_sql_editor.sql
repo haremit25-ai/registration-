@@ -11,12 +11,14 @@ CREATE TABLE IF NOT EXISTS public.admin_settings (
   organization_name_ku text NOT NULL DEFAULT 'سیستەمی تۆمارکردنی ئامادەبووانی خول',
   organization_name_en text NOT NULL DEFAULT 'Training Attendance System',
   site_url text,
+  cert_signing_secret text,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
 ALTER TABLE public.admin_settings
-  ADD COLUMN IF NOT EXISTS site_url text;
+  ADD COLUMN IF NOT EXISTS site_url text,
+  ADD COLUMN IF NOT EXISTS cert_signing_secret text;
 
 -- 2. Multi-admin login accounts
 CREATE TABLE IF NOT EXISTS public.admin_users (

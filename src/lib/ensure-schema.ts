@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS public.admin_settings (
   whatsapp_phone_number_id text,
   whatsapp_access_token text,
   whatsapp_default_template text,
+  cert_signing_secret text,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -24,7 +25,8 @@ ALTER TABLE public.admin_settings
   ADD COLUMN IF NOT EXISTS site_url text,
   ADD COLUMN IF NOT EXISTS whatsapp_phone_number_id text,
   ADD COLUMN IF NOT EXISTS whatsapp_access_token text,
-  ADD COLUMN IF NOT EXISTS whatsapp_default_template text;
+  ADD COLUMN IF NOT EXISTS whatsapp_default_template text,
+  ADD COLUMN IF NOT EXISTS cert_signing_secret text;
 
 CREATE TABLE IF NOT EXISTS public.admin_users (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

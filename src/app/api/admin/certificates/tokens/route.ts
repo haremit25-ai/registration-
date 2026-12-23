@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse, connection } from 'next/server';
-import { getAdminSession, signCertificateToken } from '@/lib/auth';
+import {
+  getAdminSession,
+  getCertificateSigningSecret,
+  signCertificateToken,
+} from '@/lib/auth';
 import { getPool } from '@/lib/db';
 
 export async function GET(request: NextRequest) {
@@ -16,17 +20,23 @@ export async function GET(request: NextRequest) {
 
   try {
     const pool = getPool();
-    const empRes = await pool.query<{ employee_id: string }>(
-      `SELECT DISTINCT employee_id
-       FROM public.attendance_records
-       WHERE course_id = $1`,
-      [courseId]
-    );
+    const [empRes, certSecret] = await Promise.all([
+      pool.query<{ employee_id: string }>(
+        `SELECT DISTINCT employee_id
+         FROM public.attendance_records
+         WHERE course_id = $1`,
+        [courseId]
+      ),
+      getCertificateSigningSecret(),
+    ]);
 
     const tokens: Record<string, string> = {};
     for (const row of empRes.rows) {
       const empId = String(row.employee_id);
-      tokens[empId] = signCertificateToken({ courseId, employeeId: empId });
+      tokens[empId] = signCertificateToken(
+        { courseId, employeeId: empId },
+        certSecret
+      );
     }
 
     return NextResponse.json(

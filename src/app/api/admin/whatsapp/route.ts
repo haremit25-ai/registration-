@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse, connection } from 'next/server';
-import { getAdminSession, signCertificateToken } from '@/lib/auth';
+import {
+  getAdminSession,
+  getCertificateSigningSecret,
+  signCertificateToken,
+} from '@/lib/auth';
 import { listPublicDepartmentItems } from '@/lib/attendance-repo';
 import { getPool } from '@/lib/db';
 import { ensureSchemaReady, isSchemaDriftError } from '@/lib/ensure-schema';
@@ -520,6 +524,7 @@ export async function POST(request: NextRequest) {
       .filter((r): r is TargetEmployeeRow => Boolean(r));
 
     const pool = getPool();
+    const certSecret = await getCertificateSigningSecret();
     const results: Array<{
       employeeId: string;
       fullName: string;
@@ -545,10 +550,13 @@ export async function POST(request: NextRequest) {
         lang,
         departmentItems
       );
-      const certToken = signCertificateToken({
-        courseId,
-        employeeId: recipient.employee_id,
-      });
+      const certToken = signCertificateToken(
+        {
+          courseId,
+          employeeId: recipient.employee_id,
+        },
+        certSecret
+      );
       const certLink = cleanBaseUrl
         ? `${cleanBaseUrl}/cert/${encodeURIComponent(certToken)}`
         : `/cert/${encodeURIComponent(certToken)}`;

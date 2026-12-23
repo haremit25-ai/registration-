@@ -59,6 +59,8 @@ DATABASE SQL FILES:
                                  -> Adds courses.instructor_name_en, departments.name_en + English backfill
   supabase/migrations/010_whatsapp_and_shared_files.sql
                                  -> Adds admin_settings WhatsApp Cloud API columns, public.shared_files & public.whatsapp_logs
+  supabase/migrations/011_cert_signing_secret.sql
+                                 -> Adds admin_settings.cert_signing_secret shared across local & Vercel instances
 
 APP ROUTER PAGES (src/app/):
   src/app/layout.tsx             -> Root HTML (<html lang="ckb" dir="rtl">), loads Noto Sans Arabic & globals.css
@@ -131,6 +133,7 @@ TABLE 1: public.admin_settings (ڕێکخستنی سەرەکی دامەزراوە
   - whatsapp_phone_number_id  text                          -- Optional Meta Cloud API Phone Number ID
   - whatsapp_access_token     text                          -- Optional Meta Cloud API Bearer token
   - whatsapp_default_template text                          -- Optional Meta Cloud API approved template name
+  - cert_signing_secret       text                          -- Shared HMAC secret for `/cert/[token]` links across local & Vercel
   - created_at                timestamptz NOT NULL DEFAULT now()
   - updated_at                timestamptz NOT NULL DEFAULT now()
 
