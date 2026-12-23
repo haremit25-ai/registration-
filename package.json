@@ -3,11 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "node --env-file=.env.local scripts/sync-from-prod.mjs --quiet && next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
     "db:migrate": "node --env-file=.env.local scripts/migrate.mjs",
+    "db:sync": "node --env-file=.env.local scripts/sync-from-prod.mjs",
     "admin:reset": "node --env-file=.env.local scripts/reset-admin.mjs"
   },
   "dependencies": {
