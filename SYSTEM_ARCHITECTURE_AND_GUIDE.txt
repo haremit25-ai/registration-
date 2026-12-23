@@ -57,12 +57,15 @@ DATABASE SQL FILES:
                                  -> Adds courses.certificate_config (jsonb)
   supabase/migrations/009_bilingual_course_departments_and_cert_visibility.sql
                                  -> Adds courses.instructor_name_en, departments.name_en + English backfill
+  supabase/migrations/010_whatsapp_and_shared_files.sql
+                                 -> Adds admin_settings WhatsApp Cloud API columns, public.shared_files & public.whatsapp_logs
 
 APP ROUTER PAGES (src/app/):
   src/app/layout.tsx             -> Root HTML (<html lang="ckb" dir="rtl">), loads Noto Sans Arabic & globals.css
   src/app/globals.css            -> Tailwind v4 import + base @media print styles (A4 portrait margin 12mm)
   src/app/page.tsx               -> Public home route `/` -> renders <CheckInExperience />
   src/app/c/[slug]/page.tsx      -> Public course permalink `/c/<slug>` -> renders <CheckInExperience initialSlug={slug} />
+  src/app/cert/[token]/page.tsx  -> Public signed digital certificate viewer `/cert/<token>` -> <CertificatePublicViewer />
   src/app/admin/page.tsx         -> Admin portal `/admin` -> renders <AdminDashboard />
   src/app/admin/login/page.tsx   -> Admin login/setup `/admin/login` -> renders <AdminLoginForm />
   src/app/login/page.tsx         -> Server redirect from `/login` -> `/admin/login`
@@ -70,6 +73,8 @@ APP ROUTER PAGES (src/app/):
 BACKEND API ROUTES (src/app/api/):
   src/app/api/health/route.ts
   src/app/api/courses/public/route.ts
+  src/app/api/certificates/view/route.ts
+  src/app/api/files/[id]/route.ts
   src/app/api/check-in/route.ts
   src/app/api/employee-lookup/route.ts
   src/app/api/admin/session/route.ts
@@ -79,6 +84,10 @@ BACKEND API ROUTES (src/app/api/):
   src/app/api/admin/sessions/activate/route.ts
   src/app/api/admin/attendance/route.ts
   src/app/api/admin/departments/route.ts
+  src/app/api/admin/certificates/tokens/route.ts
+  src/app/api/admin/files/route.ts
+  src/app/api/admin/whatsapp/route.ts
+  src/app/api/admin/sync-from-live/route.ts
 
 SHARED BACKEND & DOMAIN LIBRARIES (src/lib/):
   src/lib/db.ts                  -> Pooled `pg` connection + DATE OID 1082 string parser + Fluid Compute hook
@@ -98,9 +107,11 @@ FRONTEND COMPONENTS (src/components/):
   src/components/CourseLogoBar.tsx        -> Smart 1/2/3 logo layout bar (center / right-left / 3-column grid)
   src/components/InfoBoxIcon.tsx          -> 14 Lucide icons selector & renderer for custom course info boxes
   src/components/AdminLoginForm.tsx       -> First-run admin account setup & username/password sign-in UI
-  src/components/AdminDashboard.tsx       -> 6-tab Admin Control Center (Overview, Reports, Certificates, QR Studio, Settings, Security)
+  src/components/AdminDashboard.tsx       -> 7-tab Admin Control Center (Overview, Reports, Certificates, WhatsApp, QR Studio, Settings, Security)
   src/components/AdminReportPanel.tsx     -> Filterable attendance reports + Department/Day breakdown + Print PDF / CSV exports
   src/components/AdminCertificatePanel.tsx-> Interactive drag-and-drop Certificate Studio, text presets, per-element visibility & batch print
+  src/components/AdminWhatsappPanel.tsx   -> Bulk WhatsApp Dispatch Center (Free WhatsApp Web Queue + Meta Cloud API + Shared Files)
+  src/components/CertificatePublicViewer.tsx -> Public responsive certificate viewer & Print/Save-PDF page for `/cert/[token]`
   src/components/CertificateSheet.tsx     -> Pure certificate canvas renderer (interactive preview + print output)
   src/components/SignaturePadModal.tsx    -> HTML5 Canvas signature drawing modal (ink color, stroke thickness, PNG export)
 
@@ -111,14 +122,17 @@ FRONTEND COMPONENTS (src/components/):
 تا تەنها لە ڕێگەی سێرڤەری Next.js (`POSTGRES_URL` / `SERVICE_ROLE`) دەستیان پێ بگات و بەکارهێنەر لە وێبگەڕەوە نەتوانێت ڕاستەوخۆ داتابەیس بخوێنێتەوە.
 
 TABLE 1: public.admin_settings (ڕێکخستنی سەرەکی دامەزراوە و بەستەری سایت — یەک ڕیز id=1)
-  - id                   integer PRIMARY KEY CHECK (id = 1)
-  - admin_name           text NOT NULL DEFAULT 'Admin'
-  - password_hash        text NOT NULL                 -- format: "scrypt:<16-byte-hex-salt>:<64-byte-hex-hash>"
-  - organization_name_ku text NOT NULL DEFAULT 'سیستەمی تۆمارکردنی ئامادەبووانی خول'
-  - organization_name_en text NOT NULL DEFAULT 'Training Attendance System'
-  - site_url             text                          -- Override URL used by Admin QR Code generator (e.g. https://...vercel.app)
-  - created_at           timestamptz NOT NULL DEFAULT now()
-  - updated_at           timestamptz NOT NULL DEFAULT now()
+  - id                        integer PRIMARY KEY CHECK (id = 1)
+  - admin_name                text NOT NULL DEFAULT 'Admin'
+  - password_hash             text NOT NULL                 -- format: "scrypt:<16-byte-hex-salt>:<64-byte-hex-hash>"
+  - organization_name_ku      text NOT NULL DEFAULT 'سیستەمی تۆمارکردنی ئامادەبووانی خول'
+  - organization_name_en      text NOT NULL DEFAULT 'Training Attendance System'
+  - site_url                  text                          -- Override URL used by Admin QR Code generator (e.g. https://...vercel.app)
+  - whatsapp_phone_number_id  text                          -- Optional Meta Cloud API Phone Number ID
+  - whatsapp_access_token     text                          -- Optional Meta Cloud API Bearer token
+  - whatsapp_default_template text                          -- Optional Meta Cloud API approved template name
+  - created_at                timestamptz NOT NULL DEFAULT now()
+  - updated_at                timestamptz NOT NULL DEFAULT now()
 
 TABLE 2: public.admin_users (هەژماری ئەدمینەکان — پشتگیری چەند ئەدمینێک)
   - id                   uuid PRIMARY KEY DEFAULT gen_random_uuid()
@@ -207,6 +221,27 @@ TABLE 7: public.attendance_records (تۆماری ئامادەبوونی ڕۆژا
   - UNIQUE (session_id, employee_id)                   -- Prevents duplicate check-ins on the same day
   Indexes: idx_attendance_course, idx_attendance_session, idx_attendance_employee
 
+TABLE 8: public.shared_files (فایلە بارکراوەکان بۆ ناردنی بەیەکجار)
+  - id                   uuid PRIMARY KEY DEFAULT gen_random_uuid()
+  - filename             text NOT NULL
+  - mime_type            text NOT NULL
+  - size_bytes           integer NOT NULL CHECK (size_bytes >= 0)
+  - file_data            bytea NOT NULL                -- Max 3 MB safe for Vercel Serverless payload
+  - created_at           timestamptz NOT NULL DEFAULT now()
+
+TABLE 9: public.whatsapp_logs (تۆماری ناردنی بڕوانامە و فایل بە واتسەپ)
+  - id                   uuid PRIMARY KEY DEFAULT gen_random_uuid()
+  - course_id            uuid NOT NULL REFERENCES public.courses(id) ON DELETE CASCADE
+  - employee_id          uuid NOT NULL REFERENCES public.employees(id) ON DELETE CASCADE
+  - phone                text NOT NULL
+  - channel              text NOT NULL CHECK (channel IN ('whatsapp_web', 'cloud_api'))
+  - payload_type         text NOT NULL CHECK (payload_type IN ('certificate', 'file', 'text'))
+  - status               text NOT NULL CHECK (status IN ('sent', 'opened', 'failed'))
+  - external_message_id  text
+  - error_message        text
+  - sent_at              timestamptz NOT NULL DEFAULT now()
+  Indexes: idx_whatsapp_logs_course, idx_whatsapp_logs_employee
+
 --------------------------------------------------------------------------------
 4. BACKEND API REFERENCE (هەموو API Endpointـەکان و چۆنیەتی کارکردنیان)
 --------------------------------------------------------------------------------
@@ -243,6 +278,14 @@ A) PUBLIC ENDPOINTS (بێ لۆگین کار دەکەن):
      - Body: `{ courseId, query }`
      - Searches `employees` by normalized phone (`phone:<digits>`) or normalized `employee_code`.
      - Returns `{ employee, progress }` (or `{ employee: null, progress: [] }`).
+
+  4b. GET /api/certificates/view?token=<hmac_token>
+      - Verifies signed HMAC token (`verifyCertificateToken`), checks attendance in `course_id`,
+        returns `{ course, sessions, organization, departmentItems, employee }` for `/cert/[token]`.
+
+  4c. GET /api/files/[id]
+      - Serves binary file from `public.shared_files` with `X-Content-Type-Options: nosniff`
+        and safe attachment disposition for SVG/HTML files.
 
 B) ADMIN ENDPOINTS (پێویستیان بە Cookieـی `ta_admin_session` هەیە — جیا لە GET و setup/login/logout لە /api/admin/session):
 
@@ -286,6 +329,23 @@ B) ADMIN ENDPOINTS (پێویستیان بە Cookieـی `ta_admin_session` هەی
   12. GET /api/admin/departments | POST | PATCH | DELETE?id=<uuid>
       - Manages `public.departments` (`id`, `name`, `name_en`).
 
+  13. POST /api/admin/sync-from-live (Local-only; returns 403 on Vercel)
+      - Body: `{ liveUrl, username, password }`
+      - Authenticates read-only against the online site's `/api/admin/session` and pulls
+        organization settings, departments, all courses (with `certificate_config`, logos,
+        info boxes), all sessions, all employees, and all attendance records into local Postgres.
+
+  14. GET /api/admin/certificates/tokens?courseId=<uuid>
+      - Returns `{ tokens: Record<employeeId, hmacToken> }` for all participants in a course.
+
+  15. GET /api/admin/files | POST (multipart file <= 3MB) | DELETE?id=<uuid>
+      - Manages `public.shared_files` for WhatsApp distribution.
+
+  16. GET /api/admin/whatsapp?courseId=<uuid> | PATCH | POST
+      - `GET`: Returns masked Meta Cloud API config + latest 200 `whatsapp_logs`.
+      - `PATCH`: Saves `whatsapp_phone_number_id`, `whatsapp_access_token`, `whatsapp_default_template`.
+      - `POST` (`log_web` or `send_cloud_batch`): Logs WhatsApp Web openings OR sends automated batch messages/media/templates via Meta Graph API v22.0.
+
 --------------------------------------------------------------------------------
 5. FRONTEND MODULES & USER WORKFLOWS (پێکهاتە و تایبەتمەندییەکانی فرۆنتئێند)
 --------------------------------------------------------------------------------
@@ -302,7 +362,7 @@ A) EMPLOYEE CHECK-IN PAGE (`CheckInExperience.tsx`):
   - Post check-in Digital Pass shows confirmation badge, timestamp (`Asia/Baghdad`), employee snapshot, and 3-day progress cards.
   - Intentionally has NO admin dashboard link on the public page.
 
-B) ADMIN DASHBOARD (`AdminDashboard.tsx`) — 6 TABS:
+B) ADMIN DASHBOARD (`AdminDashboard.tsx`) — 7 TABS:
   1. **Overview (`overview`)**:
      - Course selector, "+ New Course" modal (with bilingual title/location/instructor), Quick "Activate Today / Toggle Day" controls, "Hide Day Selector" switch.
      - 4 KPI cards (Total Participants, Today's Check-Ins, On-Time Rate, Full Attendance).
@@ -318,12 +378,16 @@ B) ADMIN DASHBOARD (`AdminDashboard.tsx`) — 6 TABS:
      - Sub-tab 4 (**Logos, Signatures & Seal**): Inherit from course or customize certificate logos; sync, add/upload logos, hide/show individual logos, reset/move/resize **each logo individually** (`logo:<id>` saved in `logoLayouts`); up to 3 electronic signatures (Upload PNG or draw in `SignaturePadModal`, name, title, height, individual Eye/EyeOff); Official Seal text or custom stamp image + Eye/EyeOff.
      - Sub-tab 5 (**Recipients & Batch Print**): Guest/test name override, eligibility/department/search filters, single preview or multi-select batch printing. Guarantees **1 Certificate = 1 exact A4/A5/Letter page** via `@page { margin: 0 }` and `.cert-print-page` scaling.
      - Live Preview Stage: Borderless by default (optional Outline toggle), drag-and-drop with horizontal center snap guide (`X=50%`), double-click any layer to jump straight into direct editing & styling.
-  4. **QR Code & Print Studio (`qr`)**:
+  4. **WhatsApp Dispatch (`whatsapp` -> `AdminWhatsappPanel.tsx`)**:
+     - Payload modes: personalized signed **Certificates** (`/cert/<token>`), **Shared Files** (<= 3MB uploaded to Postgres `/api/files/<id>` or external HTTPS/Drive URL), or **Text**.
+     - Free **WhatsApp Web Queue** mode (`wa.me` + "Open Next Unsent" cursor queue + dispatch tracking logs).
+     - Automated 1-click **Meta WhatsApp Cloud API** batch dispatch (`Direct Text / Native File Attachment` + `Approved Meta Template`), plus encrypted/masked token storage and Vercel env overrides.
+  5. **QR Code & Print Studio (`qr`)**:
      - Generates crisp SVG & PNG QR codes pointing to the live Vercel URL (`/c/<slug>` or `/` with optional `?day=N`), plus A4 printable poster preview.
-  5. **Course & Schedule Settings (`settings`)**:
+  6. **Course & Schedule Settings (`settings`)**:
      - Edit bilingual titles, descriptions (Enter & Space preserved), locations, instructors, grace period, early check-in window, time-window enforcement, daily PIN requirement, default/active toggles.
      - Hero Logos manager (up to 3 logos), Extra Info Boxes manager (icon + bilingual text), Session Days editor (day titles KU+EN, dates, start/end times, PIN, open toggle), Bilingual Departments manager (`POST`/`PATCH`/`DELETE /api/admin/departments`), and course deletion.
-  6. **Account & Security (`security`)**:
+  7. **Account & Security (`security`)**:
      - Configure organization names (KU + EN), display name, password update, live Vercel URL override (`site_url`), and add/delete secondary admin accounts (`/api/admin/users`).
 
 --------------------------------------------------------------------------------
@@ -342,7 +406,12 @@ A) REQUIRED ENVIRONMENT VARIABLES (.env.local locally / Vercel Environment Varia
   AUTH_SECRET                        -> Random >=16 char secret for signing `ta_admin_session` cookies
   ADMIN_PASSWORD                     -> (Optional) Fixed password override bypassing DB admin setup
   PROD_POSTGRES_URL                  -> (Optional, local-only) Read-only source DB for `npm run db:sync`
-  PROD_PUBLIC_URL                    -> (Optional, local-only) Public fallback URL for `npm run db:sync`
+  PROD_PUBLIC_URL                    -> (Optional, local-only) Online site URL for `npm run db:sync`
+  PROD_ADMIN_USERNAME                -> (Optional, local-only) Online admin username for full API sync on startup
+  PROD_ADMIN_PASSWORD                -> (Optional, local-only) Online admin password for full API sync on startup
+  WHATSAPP_PHONE_NUMBER_ID           -> (Optional) Meta Cloud API Phone Number ID (overrides DB config)
+  WHATSAPP_ACCESS_TOKEN              -> (Optional) Meta Cloud API access token (overrides DB config)
+  WHATSAPP_DEFAULT_TEMPLATE          -> (Optional) Default approved Meta template name
 
 B) HOW TO MOVE THIS SYSTEM TO A NEW PROJECT / HOST:
   1. Copy the repository (`src/`, `supabase/`, `scripts/`, `package.json`, `next.config.ts`, `tsconfig.json`).
@@ -360,6 +429,8 @@ C) HOW LOCAL <-> VERCEL DATA SYNC WORKS SAFELY:
     * Never executes in Vercel/CI (`VERCEL` or `CI` env vars exit immediately).
     * Opens the remote source strictly READ-ONLY (`BEGIN READ ONLY` or HTTP GET).
     * If `PROD_POSTGRES_URL` is set in `.env.local` and differs from local `POSTGRES_URL`, it copies ALL 7 tables (settings, admin users, departments, courses, sessions, employees, check-in records, certificates) into your local database.
+    * Else if `PROD_PUBLIC_URL` + `PROD_ADMIN_USERNAME` + `PROD_ADMIN_PASSWORD` are set in `.env.local`, it pulls all courses, certificates, sessions, departments, employees, and attendance records via the Admin API.
     * Otherwise, if `PROD_PUBLIC_URL` is set in `.env.local`, it syncs organization info, active courses, sessions, logos, info boxes, and departments from `/api/courses/public` without erasing local test records.
+    * You can also pull live online data anytime from inside the local Admin Dashboard (`/admin`) using the "Pull Live Online Data" panel.
 ================================================================================
 

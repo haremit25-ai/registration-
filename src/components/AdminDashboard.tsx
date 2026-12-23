@@ -29,6 +29,7 @@ import {
   Lock,
   LogOut,
   MapPin,
+  MessageCircle,
   Pencil,
   Plus,
   Power,
@@ -46,6 +47,7 @@ import {
 } from 'lucide-react';
 import AdminCertificatePanel from '@/components/AdminCertificatePanel';
 import AdminReportPanel from '@/components/AdminReportPanel';
+import AdminWhatsappPanel from '@/components/AdminWhatsappPanel';
 import { CourseLogoBar } from '@/components/CourseLogoBar';
 import { INFO_BOX_ICON_OPTIONS, InfoBoxIcon } from '@/components/InfoBoxIcon';
 import { resolveDepartmentDisplay, t } from '@/lib/i18n';
@@ -73,6 +75,8 @@ interface SessionState {
   organizationNameEn: string;
   siteUrl?: string;
   vercelUrl?: string;
+  isLocalEnvironment?: boolean;
+  defaultLiveSyncUrl?: string;
 }
 
 interface AdminCourseBundle {
@@ -93,7 +97,14 @@ interface AdminUserRow {
   created_at: string;
 }
 
-type AdminTab = 'overview' | 'reports' | 'certificates' | 'qr' | 'settings' | 'security';
+type AdminTab =
+  | 'overview'
+  | 'reports'
+  | 'certificates'
+  | 'whatsapp'
+  | 'qr'
+  | 'settings'
+  | 'security';
 
 const LANG_STORAGE_KEY = 'ta_lang_v1';
 
@@ -200,6 +211,14 @@ export default function AdminDashboard() {
   const [logoUrlInput, setLogoUrlInput] = useState('');
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [savingBranding, setSavingBranding] = useState(false);
+
+  // Local-only live sync panel state
+  const [syncLiveUrl, setSyncLiveUrl] = useState('https://registration-gray-ten.vercel.app');
+  const [syncLiveUser, setSyncLiveUser] = useState('admin');
+  const [syncLivePassword, setSyncLivePassword] = useState('');
+  const [syncingLive, setSyncingLive] = useState(false);
+  const [showLiveSyncBox, setShowLiveSyncBox] = useState(false);
+  const [liveSyncError, setLiveSyncError] = useState('');
 
   const dict = t(lang);
   const isRtl = lang === 'ku';
@@ -1320,6 +1339,86 @@ export default function AdminDashboard() {
     }
   };
 
+  const handleSyncFromLiveSite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLiveSyncError('');
+    setSyncingLive(true);
+    try {
+      const res = await fetch('/api/admin/sync-from-live', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          liveUrl: syncLiveUrl,
+          username: syncLiveUser,
+          password: syncLivePassword,
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        counts?: {
+          courses: number;
+          sessions: number;
+          departments: number;
+          employees: number;
+          attendanceRecords: number;
+        };
+      };
+      if (!res.ok) {
+        setLiveSyncError(
+          json.error ||
+            (lang === 'ku' ? 'هاوتاکردن سەرکەوتوو نەبوو' : 'Failed to sync online data')
+        );
+        return;
+      }
+
+      const [sessRes, coursesRes, deptsRes] = await Promise.all([
+        fetch('/api/admin/session', { cache: 'no-store' }),
+        fetch('/api/admin/courses', { cache: 'no-store' }),
+        fetch('/api/admin/departments', { cache: 'no-store' }),
+      ]);
+      if (sessRes.ok) {
+        const sJson = (await sessRes.json()) as SessionState;
+        setSessionState(sJson);
+        setSecOrgKu(sJson.organizationNameKu);
+        setSecOrgEn(sJson.organizationNameEn);
+      }
+      if (deptsRes.ok) {
+        const dJson = (await deptsRes.json()) as { departments: DepartmentItem[] };
+        setDepartmentsList(dJson.departments || []);
+      }
+      if (coursesRes.ok) {
+        const cJson = (await coursesRes.json()) as { courses: AdminCourseBundle[] };
+        setCourses(cJson.courses);
+        const firstId =
+          cJson.courses.find((c) => c.course.is_default)?.course.id ||
+          cJson.courses[0]?.course.id ||
+          '';
+        if (firstId) {
+          setSelectedCourseId(firstId);
+          await fetchCoursesAndAttendance(firstId);
+        }
+      }
+
+      setSyncLivePassword('');
+      setShowLiveSyncBox(false);
+      const c = json.counts;
+      showToast(
+        c
+          ? lang === 'ku'
+            ? `هەموو داتاکانی ئۆنلاین هاوتا کران: ${c.courses} خول، ${c.employees} کارمەند، ${c.attendanceRecords} تۆماری ئامادەبوون`
+            : `Synced online data: ${c.courses} courses, ${c.employees} employees, ${c.attendanceRecords} check-ins`
+          : dict.savedSuccess
+      );
+    } catch {
+      setLiveSyncError(
+        lang === 'ku' ? 'هەڵەی پەیوەندی لە کاتی هێنانی داتادا.' : 'Network error during sync.'
+      );
+    } finally {
+      setSyncingLive(false);
+    }
+  };
+
   const handleCreateNewCourse = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!ncTitleKu.trim()) return;
@@ -1567,6 +1666,7 @@ export default function AdminDashboard() {
               { id: 'overview', label: dict.tabOverview, icon: Users },
               { id: 'reports', label: dict.tabReports, icon: FileText },
               { id: 'certificates', label: dict.tabCertificates, icon: Award },
+              { id: 'whatsapp', label: dict.tabWhatsapp, icon: MessageCircle },
               { id: 'qr', label: dict.tabQrStudio, icon: QrCode },
               { id: 'settings', label: dict.tabCourseSettings, icon: Settings },
               { id: 'security', label: dict.tabSecurity, icon: KeyRound },
@@ -1603,6 +1703,103 @@ export default function AdminDashboard() {
         {/* TAB 1: OVERVIEW & ATTENDANCE */}
         {activeTab === 'overview' && (
           <div className="print:hidden space-y-6">
+            {/* Local-Only: Pull All Live Data (Employees, Attendance, Certificates) from Online Site */}
+            {sessionState.isLocalEnvironment && (
+              <div className="rounded-3xl border border-amber-200 bg-gradient-to-br from-amber-50/70 to-white p-4 sm:p-5 shadow-xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                      <RefreshCw className="h-4 w-4 text-amber-600" />
+                      <span>
+                        {lang === 'ku'
+                          ? 'هێنانی هەموو داتاکانی ئۆنلاین (کارمەندەکان، ئامادەبوون، بڕوانامە) بۆ ناو لۆکاڵ'
+                          : 'Sync All Live Online Data (Employees, Attendance, Certificates) to Local'}
+                      </span>
+                    </h2>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      {lang === 'ku'
+                        ? 'بۆ هێنانی ناوی کارمەندان و تۆمارە ڕاستەقینەکان لە سایتە ئۆنلاینەکەوە، بە یەک کرتە زانیاری لۆگینی ئەدمینی ئۆنلاین بنووسە (هیچ داتایەکی ئۆنلاین ناگۆڕێت).'
+                        : 'Enter your online admin login once to pull all courses, certificates, employees, and check-ins into local Postgres (read-only on live site).'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (sessionState.defaultLiveSyncUrl && !syncLiveUrl) {
+                        setSyncLiveUrl(sessionState.defaultLiveSyncUrl);
+                      }
+                      setShowLiveSyncBox((v) => !v);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-700 cursor-pointer shrink-0"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>
+                      {lang === 'ku'
+                        ? showLiveSyncBox
+                          ? 'داخستن'
+                          : 'هێنانی داتاکانی ئۆنلاین'
+                        : showLiveSyncBox
+                          ? 'Close'
+                          : 'Pull Live Online Data'}
+                    </span>
+                  </button>
+                </div>
+
+                {showLiveSyncBox && (
+                  <form
+                    onSubmit={handleSyncFromLiveSite}
+                    className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 pt-2 border-t border-amber-200/70"
+                  >
+                    <input
+                      type="url"
+                      required
+                      dir="ltr"
+                      value={syncLiveUrl}
+                      onChange={(e) => setSyncLiveUrl(e.target.value)}
+                      placeholder="https://registration-gray-ten.vercel.app"
+                      className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                    <input
+                      type="text"
+                      required
+                      dir="ltr"
+                      value={syncLiveUser}
+                      onChange={(e) => setSyncLiveUser(e.target.value)}
+                      placeholder={lang === 'ku' ? 'Username ی ئۆنلاین' : 'Online Admin Username'}
+                      className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                    <input
+                      type="password"
+                      required
+                      value={syncLivePassword}
+                      onChange={(e) => setSyncLivePassword(e.target.value)}
+                      placeholder={lang === 'ku' ? 'وشەی نهێنی ئەدمینی ئۆنلاین' : 'Online Admin Password'}
+                      className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                    <button
+                      type="submit"
+                      disabled={syncingLive}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+                    >
+                      {syncingLive ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5 text-emerald-400" />
+                      )}
+                      <span>
+                        {lang === 'ku' ? 'دەستپێکردنی هاوتاکردن' : 'Sync Live Data Now'}
+                      </span>
+                    </button>
+                    {liveSyncError && (
+                      <p className="sm:col-span-4 text-xs font-semibold text-rose-700">
+                        {liveSyncError}
+                      </p>
+                    )}
+                  </form>
+                )}
+              </div>
+            )}
+
             {/* Active Day Control Panel */}
             {attendanceSessions.length > 0 && (
               <div className="rounded-3xl border border-teal-200 bg-gradient-to-br from-white to-teal-50/50 p-5 shadow-xs space-y-3">
@@ -2193,6 +2390,24 @@ export default function AdminDashboard() {
                 prev && prev.id === updatedCourse.id ? updatedCourse : prev
               );
             }}
+          />
+        )}
+
+        {/* TAB: WHATSAPP DISPATCH & FILE SENDING */}
+        {activeTab === 'whatsapp' && selectedCourseBundle && (
+          <AdminWhatsappPanel
+            key={selectedCourseBundle.course.id}
+            lang={lang}
+            orgDisplay={orgDisplay}
+            publicBaseUrl={sessionState.vercelUrl || originUrl}
+            localOriginUrl={originUrl}
+            isLocalEnvironment={Boolean(sessionState.isLocalEnvironment)}
+            course={selectedCourseBundle.course}
+            sessions={attendanceSessions}
+            matrixRows={matrixRows}
+            departments={departments}
+            departmentItems={departmentsList}
+            showToast={showToast}
           />
         )}
 

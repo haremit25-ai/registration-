@@ -186,3 +186,28 @@ export function slugifyCourseTitle(title: string): string {
   return `course-${Date.now().toString(36)}`;
 }
 
+/**
+ * Format Iraqi or international phone numbers into pure E.164 digits (without "+")
+ * for WhatsApp `wa.me/<digits>` and Meta Cloud API (e.g. "0750 123 4567" -> "9647501234567").
+ */
+export function toWhatsAppPhone(rawPhone: string, defaultCountryCode = '964'): string {
+  const ascii = toAsciiDigits(rawPhone || '').trim();
+  const digits = ascii.replace(/\D/g, '');
+  if (!digits) return '';
+
+  let clean = digits;
+  if (clean.startsWith('00')) {
+    clean = clean.slice(2);
+  }
+  if (clean.startsWith(`${defaultCountryCode}0`)) {
+    clean = `${defaultCountryCode}${clean.slice(defaultCountryCode.length + 1)}`;
+  } else if (clean.startsWith('0') && clean.length >= 10 && clean.length <= 12) {
+    clean = `${defaultCountryCode}${clean.replace(/^0+/, '')}`;
+  } else if (clean.length === 10 && clean.startsWith('7')) {
+    clean = `${defaultCountryCode}${clean}`;
+  }
+
+  if (clean.length < 10 || clean.length > 15) return '';
+  return clean;
+}
+

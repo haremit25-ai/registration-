@@ -18,19 +18,23 @@ export interface AdminSessionPayload {
   exp: number;
 }
 
-function getSigningSecret(): string {
-  const secret = process.env.AUTH_SECRET;
-  if (secret && secret.length >= 16) return secret;
-
+function getFallbackDatabaseSecret(): string | null {
   const fallbackSeed =
     process.env.SUPABASE_JWT_SECRET ||
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.POSTGRES_PASSWORD;
-  if (fallbackSeed) {
-    return createHmac('sha256', 'ta-admin-session-key-v1')
-      .update(fallbackSeed)
-      .digest('hex');
-  }
+  if (!fallbackSeed) return null;
+  return createHmac('sha256', 'ta-admin-session-key-v1')
+    .update(fallbackSeed)
+    .digest('hex');
+}
+
+function getSigningSecret(): string {
+  const secret = process.env.AUTH_SECRET;
+  if (secret && secret.length >= 16) return secret;
+
+  const fallback = getFallbackDatabaseSecret();
+  if (fallback) return fallback;
 
   if (process.env.NODE_ENV !== 'production') {
     return 'dev-only-fallback-secret-change-in-prod';
@@ -121,4 +125,64 @@ export async function getAdminSession(): Promise<AdminSessionPayload | null> {
   const cookieStore = await cookies();
   const raw = cookieStore.get(ADMIN_COOKIE_NAME)?.value;
   return verifySessionToken(raw);
+}
+
+export function signCertificateToken(params: {
+  courseId: string;
+  employeeId: string;
+}): string {
+  const payload = {
+    v: 1,
+    cid: params.courseId,
+    eid: params.employeeId,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = createHmac('sha256', getSigningSecret())
+    .update(`cert-v1:${encoded}`)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifyCertificateToken(
+  token: string | undefined
+): { courseId: string; employeeId: string } | null {
+  if (!token) return null;
+  const dot = token.indexOf('.');
+  if (dot <= 0) return null;
+
+  const encoded = token.slice(0, dot);
+  const sig = token.slice(dot + 1);
+  if (!encoded || !sig) return null;
+
+  try {
+    const primary = getSigningSecret();
+    const fallback = getFallbackDatabaseSecret();
+    const candidateSecrets =
+      fallback && fallback !== primary ? [primary, fallback] : [primary];
+
+    const sigBuf = Buffer.from(sig, 'utf8');
+    const matched = candidateSecrets.some((sec) => {
+      const expectedSig = createHmac('sha256', sec)
+        .update(`cert-v1:${encoded}`)
+        .digest('base64url');
+      const expectedBuf = Buffer.from(expectedSig, 'utf8');
+      return sigBuf.length === expectedBuf.length && timingSafeEqual(sigBuf, expectedBuf);
+    });
+
+    if (!matched) {
+      return null;
+    }
+
+    const decoded = JSON.parse(
+      Buffer.from(encoded, 'base64url').toString('utf8')
+    ) as { v?: number; cid?: string; eid?: string };
+
+    if (decoded.v !== 1 || !decoded.cid || !decoded.eid) return null;
+    return {
+      courseId: String(decoded.cid),
+      employeeId: String(decoded.eid),
+    };
+  } catch {
+    return null;
+  }
 }

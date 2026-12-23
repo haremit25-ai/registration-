@@ -254,3 +254,32 @@ export interface EmployeeProgressItem {
   checked_in_at: string | null;
 }
 
+export interface SharedFileItem {
+  id: string;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  created_at: string;
+}
+
+export interface WhatsappDispatchLogItem {
+  id: string;
+  course_id: string;
+  employee_id: string;
+  phone: string;
+  channel: 'whatsapp_web' | 'cloud_api';
+  payload_type: 'certificate' | 'file' | 'text';
+  status: 'sent' | 'opened' | 'failed';
+  external_message_id: string | null;
+  error_message: string | null;
+  sent_at: string;
+}
+
+export interface WhatsappCloudConfigStatus {
+  configured: boolean;
+  envManaged: boolean;
+  phoneNumberId: string;
+  tokenMask: string;
+  defaultTemplateName: string;
+}
+

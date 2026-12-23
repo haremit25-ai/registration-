@@ -100,6 +100,11 @@ async function readSessionState(request: NextRequest) {
       : 'Training Attendance System',
     siteUrl: savedSiteUrl,
     vercelUrl,
+    isLocalEnvironment: !process.env.VERCEL && !process.env.VERCEL_ENV,
+    defaultLiveSyncUrl:
+      !process.env.VERCEL && !process.env.VERCEL_ENV
+        ? process.env.PROD_PUBLIC_URL || 'https://registration-gray-ten.vercel.app'
+        : '',
   };
 }
 
